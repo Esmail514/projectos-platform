@@ -3,11 +3,18 @@ import { prisma } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("projectos_session")?.value;
+    const authHeader = req.headers.get("authorization");
+    const bearerToken =
+      authHeader && authHeader.startsWith("Bearer ")
+        ? authHeader.substring(7).trim()
+        : undefined;
+    const cookieToken = req.cookies.get("projectos_session")?.value;
 
-    if (token) {
+    const tokens = [bearerToken, cookieToken].filter((t): t is string => Boolean(t));
+
+    if (tokens.length > 0) {
       await prisma.session.deleteMany({
-        where: { token },
+        where: { token: { in: tokens } },
       });
     }
 

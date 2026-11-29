@@ -65,11 +65,16 @@
 
 ## 🔑 Default Seeded Accounts / الحسابات الافتراضية
 
-| Role / الدور | Email / البريد | Password / كلمة المرور | Default Permissions / الصلاحيات |
+| Role / الدور | Email / البريد | Password / كلمة المرور | Focus & Responsibilities / الصلاحيات والمسؤوليات |
 | :--- | :--- | :--- | :--- |
-| **Super Admin** | `admin@projectos.io` | `SuperAdmin123!` | Full unrestricted access to all features |
-| **Developer** | `dev@projectos.io` | `DevPassword123!` | Create projects, manage schema, write data, run SQL |
-| **Viewer** | `viewer@projectos.io` | `ViewerPassword123!` | Read-only access to projects & monitoring |
+| **Owner (Super Admin)** | `esmail@somah.com` | `Esmail1` | Full unrestricted access to all platform & server features |
+| **Operations Admin** | `admin@somah.com` | `Esmail1` | Full administration & user management |
+| **DevOps & Cloud Lead** | `devops@somah.com` | `Esmail1` | Server monitoring, alert dispatchers, infrastructure |
+| **Backend & API Lead** | `backend@somah.com` | `Esmail1` | Auto-generated REST APIs, schemas, and endpoints |
+| **Database Architect** | `data@somah.com` | `Esmail1` | Direct SQL engine, tables & records data grid |
+| **Security Auditor** | `security@somah.com` | `Esmail1` | 360° observability, live audit trails & logs inspection |
+| **Metrics Analyst** | `analytics@somah.com` | `Esmail1` | Telemetry stats, server vitals, traffic analysis |
+| **General Viewer** | `viewer@somah.com` | `Esmail1` | Read-only guest access |
 
 ---
 

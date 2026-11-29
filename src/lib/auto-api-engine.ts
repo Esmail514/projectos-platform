@@ -8,6 +8,30 @@ export interface QueryOptions {
   filter?: Record<string, any>;
 }
 
+const DISALLOWED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeRecordPayload(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Request body must be a valid JSON object");
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!DISALLOWED_KEYS.has(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+function safeParseRecordData(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function executeAutoAPI(
   projectId: string,
   tableName: string,
@@ -39,22 +63,35 @@ export async function executeAutoAPI(
 
   switch (action) {
     case "LIST": {
-      const { limit = 50, offset = 0 } = options.queryOptions || {};
-      const rows = await prisma.recordRow.findMany({
-        where: { tableId: table.id },
-        skip: offset,
-        take: limit,
-        orderBy: { createdAt: "desc" },
-      });
+      const rawLimit = options.queryOptions?.limit;
+      const rawOffset = options.queryOptions?.offset;
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(Math.max(1, Number(rawLimit)), 200)
+        : 50;
+      const offset = Number.isFinite(rawOffset)
+        ? Math.max(0, Number(rawOffset))
+        : 0;
+
+      const [rows, total] = await Promise.all([
+        prisma.recordRow.findMany({
+          where: { tableId: table.id },
+          skip: offset,
+          take: limit,
+          orderBy: { createdAt: "desc" },
+        }),
+        prisma.recordRow.count({ where: { tableId: table.id } }),
+      ]);
 
       result = {
         table: table.name,
-        total: await prisma.recordRow.count({ where: { tableId: table.id } }),
+        total,
+        limit,
+        offset,
         data: rows.map((r) => ({
           id: r.id,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
-          ...JSON.parse(r.data),
+          ...safeParseRecordData(r.data),
         })),
       };
       break;
@@ -62,25 +99,35 @@ export async function executeAutoAPI(
 
     case "GET": {
       if (!options.recordId) throw new Error("recordId is required for GET");
-      const row = await prisma.recordRow.findUnique({
-        where: { id: options.recordId },
+      const row = await prisma.recordRow.findFirst({
+        where: { id: options.recordId, tableId: table.id },
       });
       if (!row) throw new Error("Record not found");
       result = {
         id: row.id,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-        ...JSON.parse(row.data),
+        ...safeParseRecordData(row.data),
       };
       break;
     }
 
     case "CREATE": {
-      const dataPayload = options.payload || {};
-      // Validate columns
+      const dataPayload = sanitizeRecordPayload(options.payload ?? {});
+      // Validate required columns & uniqueness
       for (const col of table.columns) {
-        if (col.isRequired && dataPayload[col.name] === undefined) {
+        const val = dataPayload[col.name];
+        if (col.isRequired && (val === undefined || val === null || val === "")) {
           throw new Error(`Column '${col.name}' is required`);
+        }
+        if (col.isUnique && val !== undefined && val !== null) {
+          const existingRows = await prisma.recordRow.findMany({
+            where: { tableId: table.id },
+            select: { data: true },
+          });
+          if (existingRows.some((r) => safeParseRecordData(r.data)[col.name] === val)) {
+            throw new Error(`Duplicate value for unique column '${col.name}'`);
+          }
         }
       }
 
@@ -91,13 +138,12 @@ export async function executeAutoAPI(
         },
       });
 
-      // Audit log
       await prisma.auditLog.create({
         data: {
           projectId,
           action: "RECORD_CREATE",
           target: `${tableName}:${newRow.id}`,
-          details: JSON.stringify(dataPayload),
+          details: JSON.stringify(dataPayload).slice(0, 1000),
         },
       });
 
@@ -111,16 +157,17 @@ export async function executeAutoAPI(
 
     case "UPDATE": {
       if (!options.recordId) throw new Error("recordId is required for UPDATE");
-      const existing = await prisma.recordRow.findUnique({
-        where: { id: options.recordId },
+      const existing = await prisma.recordRow.findFirst({
+        where: { id: options.recordId, tableId: table.id },
       });
       if (!existing) throw new Error("Record not found");
 
-      const existingData = JSON.parse(existing.data);
-      const mergedData = { ...existingData, ...options.payload };
+      const cleanPatch = sanitizeRecordPayload(options.payload ?? {});
+      const existingData = safeParseRecordData(existing.data);
+      const mergedData = { ...existingData, ...cleanPatch };
 
       const updated = await prisma.recordRow.update({
-        where: { id: options.recordId },
+        where: { id: existing.id },
         data: {
           data: JSON.stringify(mergedData),
         },
@@ -136,9 +183,12 @@ export async function executeAutoAPI(
 
     case "DELETE": {
       if (!options.recordId) throw new Error("recordId is required for DELETE");
-      await prisma.recordRow.delete({
-        where: { id: options.recordId },
+      const deleted = await prisma.recordRow.deleteMany({
+        where: { id: options.recordId, tableId: table.id },
       });
+      if (deleted.count === 0) {
+        throw new Error("Record not found");
+      }
 
       await prisma.auditLog.create({
         data: {
@@ -155,7 +205,6 @@ export async function executeAutoAPI(
 
   const durationMs = Math.round((performance.now() - startTime) * 100) / 100;
 
-  // Record Telemetry
   try {
     await prisma.telemetryEvent.create({
       data: {

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "./db";
 import { Permission, User, UserRole } from "@/types";
 
@@ -128,6 +128,75 @@ export function hasPermission(
   return !!perms[permission];
 }
 
+// Serialize DB user without sensitive fields such as passwordHash
+export function serializeSafeUser(dbUser: {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  isActive: boolean;
+  apiKey: string | null;
+  permissions?: string | Record<Permission, boolean> | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}): { user: User; permissions: Record<Permission, boolean> } {
+  const permissions = getUserPermissions(dbUser);
+  return {
+    user: {
+      id: dbUser.id,
+      email: dbUser.email,
+      name: dbUser.name,
+      role: (dbUser.role as UserRole) || "VIEWER",
+      isActive: dbUser.isActive,
+      apiKey: dbUser.apiKey,
+      permissions,
+      createdAt: dbUser.createdAt instanceof Date ? dbUser.createdAt.toISOString() : dbUser.createdAt,
+      updatedAt: dbUser.updatedAt instanceof Date ? dbUser.updatedAt.toISOString() : dbUser.updatedAt,
+    },
+    permissions,
+  };
+}
+
+// Resolve authenticated user from a session token (usable in Server Components & API routes)
+export async function getSessionAuthFromToken(token?: string | null): Promise<{
+  user: User | null;
+  permissions: Record<Permission, boolean>;
+}> {
+  if (!token) {
+    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+  }
+
+  try {
+    const session = await prisma.session.findUnique({
+      where: { token },
+      include: { user: true },
+    });
+
+    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+    }
+
+    return serializeSafeUser(session.user);
+  } catch {
+    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+  }
+}
+
+// Set HTTP-only session cookie with HTTPS-aware secure flag
+export function setSessionCookie(response: NextResponse, req: NextRequest, token: string): void {
+  const isHttps =
+    req.nextUrl.protocol === "https:" ||
+    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
+
+  response.cookies.set("projectos_session", token, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 30 * 24 * 60 * 60, // 30 days
+  });
+}
+
 // Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key)
 export async function getCurrentUser(req: NextRequest): Promise<{
   user: User | null;
@@ -141,10 +210,7 @@ export async function getCurrentUser(req: NextRequest): Promise<{
         where: { apiKey, isActive: true },
       });
       if (user) {
-        return {
-          user: user as unknown as User,
-          permissions: getUserPermissions(user),
-        };
+        return serializeSafeUser(user);
       }
     }
 
@@ -160,23 +226,7 @@ export async function getCurrentUser(req: NextRequest): Promise<{
       token = req.cookies.get("projectos_session")?.value;
     }
 
-    if (!token) {
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-    }
-
-    const session = await prisma.session.findUnique({
-      where: { token },
-      include: { user: true },
-    });
-
-    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-    }
-
-    return {
-      user: session.user as unknown as User,
-      permissions: getUserPermissions(session.user),
-    };
+    return await getSessionAuthFromToken(token);
   } catch {
     return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
   }

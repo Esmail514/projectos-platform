@@ -29,15 +29,17 @@ export async function POST(
 
     const { projectId } = await params;
     const body = await req.json();
-    const { query } = body;
+    const { query } = body || {};
 
-    if (!query) {
+    if (!query || typeof query !== "string" || !query.trim()) {
       return NextResponse.json({ success: false, error: "SQL query is required" }, { status: 400 });
     }
 
-    const result = await executeDirectSQL(projectId, query);
+    const result = await executeDirectSQL(projectId, query, {
+      allowSystemTables: usersCount === 0 || user?.role === "SUPER_ADMIN",
+    });
     return NextResponse.json({ success: true, ...result });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    return NextResponse.json({ success: false, error: err?.message || "SQL execution failed" }, { status: 400 });
   }
 }

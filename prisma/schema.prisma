@@ -30,6 +30,9 @@ model Session {
   createdAt DateTime @default(now())
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Project {
@@ -85,6 +88,8 @@ model RecordRow {
   updatedAt DateTime    @updatedAt
 
   table     TableSchema @relation(fields: [tableId], references: [id], onDelete: Cascade)
+
+  @@index([tableId, createdAt])
 }
 
 model AuditLog {
@@ -97,6 +102,9 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([projectId, createdAt])
 }
 
 model TelemetryEvent {
@@ -106,6 +114,9 @@ model TelemetryEvent {
   statusCode Int
   durationMs Float
   createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([statusCode])
 }
 
 model AlertConfig {

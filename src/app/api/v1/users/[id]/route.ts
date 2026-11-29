@@ -9,7 +9,13 @@ export async function PATCH(
 ) {
   try {
     const { user: currentUser } = await getCurrentUser(req);
-    if (!currentUser || !hasPermission(currentUser, "manage_users")) {
+    if (!currentUser) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+    if (!hasPermission(currentUser, "manage_users")) {
       return NextResponse.json(
         { success: false, error: "Access Denied: manage_users permission required" },
         { status: 403 }
@@ -25,16 +31,59 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
     }
 
-    // Safety: only SUPER_ADMIN can demote or change another SUPER_ADMIN
-    if (targetUser.role === "SUPER_ADMIN" && currentUser.role !== "SUPER_ADMIN") {
+    // Safety: Enforce strict RBAC role hierarchy and prevent vertical privilege escalation
+    const validRoles = new Set(["SUPER_ADMIN", "ADMIN", "DEVELOPER", "VIEWER"]);
+    if (role !== undefined && !validRoles.has(role)) {
       return NextResponse.json(
-        { success: false, error: "Only Super Admins can modify Super Admin accounts" },
+        { success: false, error: "Invalid role specified" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      (targetUser.role === "SUPER_ADMIN" || role === "SUPER_ADMIN") &&
+      currentUser.role !== "SUPER_ADMIN"
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Only Super Admins can modify or assign Super Admin accounts" },
         { status: 403 }
       );
     }
 
+    if (targetUser.role === "ADMIN" && currentUser.role !== "SUPER_ADMIN" && id !== currentUser.id) {
+      return NextResponse.json(
+        { success: false, error: "Only Super Admins can modify other Admin accounts" },
+        { status: 403 }
+      );
+    }
+
+    if (id === currentUser.id && isActive === false) {
+      return NextResponse.json(
+        { success: false, error: "You cannot deactivate your own active account" },
+        { status: 400 }
+      );
+    }
+
+    if (permissions !== undefined && typeof permissions === "object" && currentUser.role !== "SUPER_ADMIN") {
+      for (const [permKey, granted] of Object.entries(permissions)) {
+        if (granted === true && !hasPermission(currentUser, permKey as any)) {
+          return NextResponse.json(
+            { success: false, error: `Access Denied: Cannot grant privilege '${permKey}' above your level` },
+            { status: 403 }
+          );
+        }
+      }
+    }
+
+    if (password !== undefined && password !== "" && (typeof password !== "string" || password.length < 6 || password.length > 128)) {
+      return NextResponse.json(
+        { success: false, error: "Password must be between 6 and 128 characters" },
+        { status: 400 }
+      );
+    }
+
     const updateData: any = {};
-    if (name) updateData.name = name.trim();
+    if (name && typeof name === "string") updateData.name = name.trim();
     if (role) updateData.role = role;
     if (permissions !== undefined) updateData.permissions = JSON.stringify(permissions);
     if (isActive !== undefined) updateData.isActive = !!isActive;
@@ -46,12 +95,20 @@ export async function PATCH(
       data: updateData,
     });
 
-    // Audit log
+    // Sanitized audit log (never log passwordHash or apiKey!)
+    const safeAuditDetails = {
+      updatedFields: Object.keys(updateData).filter((k) => k !== "passwordHash" && k !== "apiKey"),
+      ...(role ? { role } : {}),
+      ...(isActive !== undefined ? { isActive: !!isActive } : {}),
+      passwordReset: Boolean(password),
+      apiKeyRotated: Boolean(resetApiKey),
+    };
+
     await prisma.auditLog.create({
       data: {
         action: "USER_UPDATE",
         target: updated.email,
-        details: JSON.stringify(updateData),
+        details: JSON.stringify(safeAuditDetails),
       },
     });
 
@@ -79,7 +136,13 @@ export async function DELETE(
 ) {
   try {
     const { user: currentUser } = await getCurrentUser(req);
-    if (!currentUser || !hasPermission(currentUser, "manage_users")) {
+    if (!currentUser) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+    if (!hasPermission(currentUser, "manage_users")) {
       return NextResponse.json(
         { success: false, error: "Access Denied: manage_users permission required" },
         { status: 403 }
@@ -97,6 +160,16 @@ export async function DELETE(
     const targetUser = await prisma.user.findUnique({ where: { id } });
     if (!targetUser) {
       return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+    }
+
+    if (
+      (targetUser.role === "SUPER_ADMIN" || targetUser.role === "ADMIN") &&
+      currentUser.role !== "SUPER_ADMIN"
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Only Super Admins can delete Super Admin or Admin accounts" },
+        { status: 403 }
+      );
     }
 
     // Safety: prevent deleting the last Super Admin
