@@ -1,8 +1,21 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const [{ user }, usersCount] = await Promise.all([
+      getCurrentUser(req),
+      prisma.user.count(),
+    ]);
+
+    if (usersCount > 0 && !user) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required to view API documentation" },
+        { status: 401 }
+      );
+    }
+
     const projects = await prisma.project.findMany({
       include: {
         tables: {

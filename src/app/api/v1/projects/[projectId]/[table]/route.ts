@@ -3,12 +3,24 @@ import { executeAutoAPI } from "@/lib/auto-api-engine";
 import { prisma } from "@/lib/db";
 import { getCurrentUser, hasPermission } from "@/lib/auth";
 
-// GET /api/v1/projects/[projectId]/[table] - Auto LIST
+// GET /api/v1/projects/[projectId]/[table] - Auto LIST (requires authentication when users exist)
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ projectId: string; table: string }> }
 ) {
   try {
+    const [{ user }, usersCount] = await Promise.all([
+      getCurrentUser(req),
+      prisma.user.count(),
+    ]);
+
+    if (usersCount > 0 && !user) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required to read table records" },
+        { status: 401 }
+      );
+    }
+
     const { projectId, table } = await params;
     const { searchParams } = new URL(req.url);
     const limit = parseInt(searchParams.get("limit") || "50", 10);

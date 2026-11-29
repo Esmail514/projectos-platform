@@ -2,9 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser, hasPermission } from "@/lib/auth";
 
-// GET /api/v1/projects - List all projects
-export async function GET() {
+// GET /api/v1/projects - List all projects (requires authentication when users exist)
+export async function GET(req: NextRequest) {
   try {
+    const [{ user }, usersCount] = await Promise.all([
+      getCurrentUser(req),
+      prisma.user.count(),
+    ]);
+
+    if (usersCount > 0 && !user) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required to list projects" },
+        { status: 401 }
+      );
+    }
+
     const projects = await prisma.project.findMany({
       include: {
         tables: {
@@ -17,8 +29,8 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
     });
     return NextResponse.json({ success: true, projects });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Failed to load projects" }, { status: 500 });
   }
 }
 

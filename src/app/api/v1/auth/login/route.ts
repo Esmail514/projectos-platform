@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { verifyPassword, createSession, getUserPermissions } from "@/lib/auth";
+import { verifyPassword, createSession, getUserPermissions, setSessionCookie } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const body = await req.json();
+    const rawEmail = typeof body?.email === "string" ? body.email : "";
+    const rawPassword = typeof body?.password === "string" ? body.password : "";
 
-    if (!email || !password) {
+    const normalizedEmail = rawEmail.toLowerCase().trim();
+
+    if (!normalizedEmail || !rawPassword) {
       return NextResponse.json(
         { success: false, error: "Email and password are required" },
         { status: 400 }
@@ -14,26 +18,36 @@ export async function POST(req: NextRequest) {
     }
 
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase().trim() },
+      where: { email: normalizedEmail },
     });
 
     if (!user || !user.isActive) {
       return NextResponse.json(
-        { success: false, error: "Invalid email or account is inactive" },
+        { success: false, error: "Invalid email or password" },
         { status: 401 }
       );
     }
 
-    const isValid = verifyPassword(password, user.passwordHash);
+    const isValid = verifyPassword(rawPassword, user.passwordHash);
+
     if (!isValid) {
       return NextResponse.json(
-        { success: false, error: "Invalid password" },
+        { success: false, error: "Invalid email or password" },
         { status: 401 }
       );
     }
 
     const session = await createSession(user.id);
     const permissions = getUserPermissions(user);
+
+    await prisma.auditLog.create({
+      data: {
+        action: "AUTH_LOGIN",
+        target: user.email,
+        details: JSON.stringify({ role: user.role, status: "SUCCESS" }),
+        ipAddress: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1",
+      },
+    }).catch(() => {});
 
     const response = NextResponse.json({
       success: true,
@@ -42,6 +56,7 @@ export async function POST(req: NextRequest) {
         email: user.email,
         name: user.name,
         role: user.role,
+        isActive: user.isActive,
         apiKey: user.apiKey,
         permissions,
       },
@@ -49,16 +64,10 @@ export async function POST(req: NextRequest) {
     });
 
     // Set HTTP-only Cookie for security
-    response.cookies.set("projectos_session", session.token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 30 * 24 * 60 * 60, // 30 days
-    });
+    setSessionCookie(response, req, session.token);
 
     return response;
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Authentication failed" }, { status: 500 });
   }
 }

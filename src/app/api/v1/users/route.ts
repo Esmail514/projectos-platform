@@ -6,7 +6,13 @@ import { getCurrentUser, hasPermission, hashPassword, generateApiKey, getUserPer
 export async function GET(req: NextRequest) {
   try {
     const { user } = await getCurrentUser(req);
-    if (!user || !hasPermission(user, "manage_users")) {
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+    if (!hasPermission(user, "manage_users")) {
       return NextResponse.json(
         { success: false, error: "Access Denied: manage_users permission required" },
         { status: 403 }
@@ -43,7 +49,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const { user: currentUser } = await getCurrentUser(req);
-    if (!currentUser || !hasPermission(currentUser, "manage_users")) {
+    if (!currentUser) {
+      return NextResponse.json(
+        { success: false, error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+    if (!hasPermission(currentUser, "manage_users")) {
       return NextResponse.json(
         { success: false, error: "Access Denied: manage_users permission required" },
         { status: 403 }
@@ -58,6 +70,39 @@ export async function POST(req: NextRequest) {
         { success: false, error: "Email, name, and password are required" },
         { status: 400 }
       );
+    }
+
+    const validRoles = new Set(["SUPER_ADMIN", "ADMIN", "DEVELOPER", "VIEWER"]);
+    if (!validRoles.has(role)) {
+      return NextResponse.json(
+        { success: false, error: "Invalid user role specified" },
+        { status: 400 }
+      );
+    }
+
+    if ((role === "SUPER_ADMIN" || role === "ADMIN") && currentUser.role !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { success: false, error: "Only Super Admins can assign Super Admin or Admin roles" },
+        { status: 403 }
+      );
+    }
+
+    if (typeof password !== "string" || password.length < 6 || password.length > 128) {
+      return NextResponse.json(
+        { success: false, error: "Password must be between 6 and 128 characters" },
+        { status: 400 }
+      );
+    }
+
+    if (permissions && typeof permissions === "object" && currentUser.role !== "SUPER_ADMIN") {
+      for (const [permKey, granted] of Object.entries(permissions)) {
+        if (granted === true && !hasPermission(currentUser, permKey as any)) {
+          return NextResponse.json(
+            { success: false, error: `Access Denied: Cannot grant privilege '${permKey}' above your level` },
+            { status: 403 }
+          );
+        }
+      }
     }
 
     const normalizedEmail = email.toLowerCase().trim();
