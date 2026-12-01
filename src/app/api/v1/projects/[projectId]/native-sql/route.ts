@@ -1,0 +1,33 @@
+import { NextRequest, NextResponse } from "next/server";
+import { hasPermission, requireUser } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { ProjectDatabaseError, runProjectDatabase } from "@/lib/project-database";
+import { trackProjectResponse } from "@/lib/project-api-telemetry";
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
+  return trackProjectResponse(req, async () => {
+    try {
+      const auth = await requireUser(req, "execute_sql");
+      if (auth.error) return auth.error;
+      // Native SQL can change both schemas and records.
+      if (!["manage_schema", "write_records", "delete_records"].every((permission) =>
+        hasPermission(auth.user, permission as "manage_schema" | "write_records" | "delete_records"))) {
+        return NextResponse.json({ error: "Native SQL requires schema, write and delete permissions." }, { status: 403 });
+      }
+      const { projectId } = await params;
+      const { sql } = await req.json() ?? {};
+      if (typeof sql !== "string" || !sql.trim() || sql.length > 12_000) {
+        return NextResponse.json({ error: "Enter an SQL query of up to 12,000 characters." }, { status: 400 });
+      }
+      if (!await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } })) {
+        return NextResponse.json({ error: "Project not found." }, { status: 404 });
+      }
+      const output = await runProjectDatabase<{ results: unknown[] }>(projectId, { action: "sql", sql });
+      return NextResponse.json({ success: true, ...output });
+    } catch (error) {
+      if (error instanceof ProjectDatabaseError) return NextResponse.json({ error: error.message }, { status: error.status });
+      if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
+      return NextResponse.json({ error: "Could not execute SQL." }, { status: 500 });
+    }
+  });
+}

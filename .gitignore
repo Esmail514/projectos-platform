@@ -30,6 +30,7 @@ dev.db-journal
 *.db-journal
 *.sqlite
 *.sqlite3
+/.project-data/
 
 # TypeScript & Cache
 *.tsbuildinfo

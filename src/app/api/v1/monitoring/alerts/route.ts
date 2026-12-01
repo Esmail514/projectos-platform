@@ -1,203 +1,105 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import {
-  sendTelegramAlert,
-  sendDiscordAlert,
-  validateDiscordWebhookUrl,
-  validateTelegramToken,
-  validateTelegramChatId,
-} from "@/lib/notifier";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
+import { isDiscordWebhook, isTelegramToken, sendDiscordAlert, sendTelegramAlert } from "@/lib/notifier";
 
-function maskSecret(val?: string | null): string {
-  if (!val) return "";
-  if (val.length <= 8) return "••••••••";
-  return `${val.slice(0, 4)}••••••••${val.slice(-4)}`;
+const defaultSettings = {
+  id: "default",
+  telegramBotToken: null,
+  telegramChatId: null,
+  discordWebhook: null,
+  isTelegramEnabled: false,
+  isDiscordEnabled: false,
+  cpuThreshold: 85,
+  updatedAt: null,
+};
+
+async function getSettings() {
+  return (await prisma.alertConfig.findUnique({ where: { id: defaultSettings.id } })) ?? defaultSettings;
 }
 
-function isMaskedPlaceholder(val?: string | null): boolean {
-  return typeof val === "string" && val.includes("••••••••");
+function redactSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
+  const { telegramBotToken, discordWebhook, ...safeSettings } = settings;
+  return {
+    ...safeSettings,
+    telegramBotTokenConfigured: Boolean(telegramBotToken),
+    discordWebhookConfigured: Boolean(discordWebhook),
+  };
 }
 
-// GET current alert settings (requires manage_alerts permission & masks raw credentials)
 export async function GET(req: NextRequest) {
   try {
-    const [{ user }, usersCount] = await Promise.all([
-      getCurrentUser(req),
-      prisma.user.count(),
-    ]);
-
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "manage_alerts")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: manage_alerts permission required" },
-          { status: 403 }
-        );
-      }
-    }
-
-    let config = await prisma.alertConfig.findUnique({
-      where: { id: "default" },
-    });
-
-    if (!config) {
-      config = await prisma.alertConfig.create({
-        data: { id: "default" },
-      });
-    }
-
-    return NextResponse.json({
-      success: true,
-      config: {
-        id: config.id,
-        telegramBotToken: maskSecret(config.telegramBotToken),
-        telegramChatId: config.telegramChatId || "",
-        discordWebhook: maskSecret(config.discordWebhook),
-        isTelegramEnabled: config.isTelegramEnabled,
-        isDiscordEnabled: config.isDiscordEnabled,
-        cpuThreshold: config.cpuThreshold,
-        hasTelegramToken: Boolean(config.telegramBotToken),
-        hasDiscordWebhook: Boolean(config.discordWebhook),
-      },
-    });
+    const auth = await requireUser(req, "manage_alerts");
+    if (auth.error) return auth.error;
+    return NextResponse.json({ success: true, config: redactSettings(await getSettings()) });
   } catch {
-    return NextResponse.json({ success: false, error: "Failed to load alert settings" }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not load alert settings" }, { status: 500 });
   }
 }
 
-// POST update settings or test alert (requires manage_alerts permission + SSRF protection)
 export async function POST(req: NextRequest) {
   try {
-    const [{ user }, usersCount] = await Promise.all([
-      getCurrentUser(req),
-      prisma.user.count(),
-    ]);
+    const auth = await requireUser(req, "manage_alerts");
+    if (auth.error) return auth.error;
 
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required to manage alerts" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "manage_alerts")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: manage_alerts permission required" },
-          { status: 403 }
-        );
-      }
+    const input = await req.json();
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return NextResponse.json({ success: false, error: "Alert settings must be a JSON object" }, { status: 400 });
     }
 
-    const body = await req.json();
-    const {
-      action,
-      telegramBotToken,
-      telegramChatId,
-      discordWebhook,
+    const { action, telegramBotToken, telegramChatId, discordWebhook, isTelegramEnabled, isDiscordEnabled, cpuThreshold } = input;
+    const changes = {
+      telegramBotToken: telegramBotToken === "" ? undefined : telegramBotToken,
+      telegramChatId: telegramChatId === "" ? null : telegramChatId,
+      discordWebhook: discordWebhook === "" ? undefined : discordWebhook,
       isTelegramEnabled,
       isDiscordEnabled,
       cpuThreshold,
-    } = body;
+    };
 
-    const existingConfig = await prisma.alertConfig.findUnique({
-      where: { id: "default" },
-    });
-
-    const resolvedTelegramToken = isMaskedPlaceholder(telegramBotToken)
-      ? existingConfig?.telegramBotToken || ""
-      : typeof telegramBotToken === "string"
-      ? telegramBotToken.trim()
-      : "";
-
-    const resolvedDiscordWebhook = isMaskedPlaceholder(discordWebhook)
-      ? existingConfig?.discordWebhook || ""
-      : typeof discordWebhook === "string"
-      ? discordWebhook.trim()
-      : "";
-
-    const resolvedChatId =
-      typeof telegramChatId === "string" ? telegramChatId.trim() : "";
-
-    // Validate outbound channels before testing or persisting
-    if (resolvedTelegramToken) {
-      validateTelegramToken(resolvedTelegramToken);
+    if (changes.telegramBotToken != null && (typeof changes.telegramBotToken !== "string" || !isTelegramToken(changes.telegramBotToken))) {
+      return NextResponse.json({ success: false, error: "Invalid Telegram bot token" }, { status: 400 });
     }
-    if (resolvedChatId) {
-      validateTelegramChatId(resolvedChatId);
+    if (changes.telegramChatId != null && (typeof changes.telegramChatId !== "string" || changes.telegramChatId.length > 100)) {
+      return NextResponse.json({ success: false, error: "Invalid Telegram chat ID" }, { status: 400 });
     }
-    if (resolvedDiscordWebhook) {
-      validateDiscordWebhookUrl(resolvedDiscordWebhook);
+    if (changes.discordWebhook != null && (typeof changes.discordWebhook !== "string" ||
+      changes.discordWebhook.length > 512 || !isDiscordWebhook(changes.discordWebhook))) {
+      return NextResponse.json({ success: false, error: "Use a Discord HTTPS webhook URL" }, { status: 400 });
+    }
+    if ((isTelegramEnabled !== undefined && typeof isTelegramEnabled !== "boolean") ||
+      (isDiscordEnabled !== undefined && typeof isDiscordEnabled !== "boolean")) {
+      return NextResponse.json({ success: false, error: "Alert channel switches must be booleans" }, { status: 400 });
+    }
+    if (cpuThreshold !== undefined && (!Number.isInteger(cpuThreshold) || cpuThreshold < 1 || cpuThreshold > 100)) {
+      return NextResponse.json({ success: false, error: "CPU threshold must be an integer from 1 to 100" }, { status: 400 });
     }
 
     if (action === "TEST_ALERT") {
-      let telegramSuccess = false;
-      let discordSuccess = false;
+      const saved = await getSettings();
+      const token = changes.telegramBotToken === undefined ? saved.telegramBotToken : changes.telegramBotToken;
+      const chatId = changes.telegramChatId === undefined ? saved.telegramChatId : changes.telegramChatId;
+      const webhook = changes.discordWebhook === undefined ? saved.discordWebhook : changes.discordWebhook;
+      const [telegram, discord] = await Promise.all([
+        (isTelegramEnabled ?? saved.isTelegramEnabled) && token && chatId
+          ? sendTelegramAlert(token, chatId, "ProjectOS test alert") : false,
+        (isDiscordEnabled ?? saved.isDiscordEnabled) && webhook
+          ? sendDiscordAlert(webhook, "ProjectOS", "Test alert") : false,
+      ]);
 
-      if (isTelegramEnabled && resolvedTelegramToken && resolvedChatId) {
-        telegramSuccess = await sendTelegramAlert(
-          "اختبار تنبيه تجريبي: نظام الرقابة 360° متصل وجاهز للعمل بنجاح! 🚀",
-          { botToken: resolvedTelegramToken, chatId: resolvedChatId }
-        );
-      }
-
-      if (isDiscordEnabled && resolvedDiscordWebhook) {
-        discordSuccess = await sendDiscordAlert(
-          "ProjectOS Monitoring Test",
-          "Test Alert: 360° Observability engine is fully connected and operational! 🚀",
-          "info",
-          { webhookUrl: resolvedDiscordWebhook }
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        telegram: telegramSuccess,
-        discord: discordSuccess,
-      });
+      return NextResponse.json({ success: true, telegram, discord });
     }
 
-    const safeCpuThreshold = Math.min(100, Math.max(10, Number(cpuThreshold) || 85));
-
-    const updated = await prisma.alertConfig.upsert({
-      where: { id: "default" },
-      update: {
-        telegramBotToken: resolvedTelegramToken || null,
-        telegramChatId: resolvedChatId || null,
-        discordWebhook: resolvedDiscordWebhook || null,
-        isTelegramEnabled: !!isTelegramEnabled,
-        isDiscordEnabled: !!isDiscordEnabled,
-        cpuThreshold: safeCpuThreshold,
-      },
-      create: {
-        id: "default",
-        telegramBotToken: resolvedTelegramToken || null,
-        telegramChatId: resolvedChatId || null,
-        discordWebhook: resolvedDiscordWebhook || null,
-        isTelegramEnabled: !!isTelegramEnabled,
-        isDiscordEnabled: !!isDiscordEnabled,
-        cpuThreshold: safeCpuThreshold,
-      },
+    const settings = await prisma.alertConfig.upsert({
+      where: { id: defaultSettings.id },
+      update: changes,
+      create: { id: defaultSettings.id, ...changes },
     });
-
-    return NextResponse.json({
-      success: true,
-      config: {
-        id: updated.id,
-        telegramBotToken: maskSecret(updated.telegramBotToken),
-        telegramChatId: updated.telegramChatId || "",
-        discordWebhook: maskSecret(updated.discordWebhook),
-        isTelegramEnabled: updated.isTelegramEnabled,
-        isDiscordEnabled: updated.isDiscordEnabled,
-        cpuThreshold: updated.cpuThreshold,
-      },
-    });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err?.message || "Failed to update alerts" }, { status: 400 });
+    return NextResponse.json({ success: true, config: redactSettings(settings) });
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
+    }
+    return NextResponse.json({ success: false, error: "Could not update alert settings" }, { status: 500 });
   }
 }

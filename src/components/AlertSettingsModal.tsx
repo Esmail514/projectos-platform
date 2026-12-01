@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Modal } from "@/components/Modal";
 import { Language, translations } from "@/lib/i18n";
-import { AlertSettings } from "@/types";
-import { authHeaders } from "@/lib/client-auth";
-import { X, Send, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
 
 interface Props {
   lang: Language;
@@ -12,295 +11,360 @@ interface Props {
   onClose: () => void;
 }
 
-export function AlertSettingsModal({ lang, isOpen, onClose }: Props) {
-  const t = translations[lang];
-  const isRtl = lang === "ar";
-  const [settings, setSettings] = useState<AlertSettings>({
+interface AlertConfig {
+  telegramChatId: string | null;
+  telegramBotTokenConfigured: boolean;
+  discordWebhookConfigured: boolean;
+  isTelegramEnabled: boolean;
+  isDiscordEnabled: boolean;
+  cpuThreshold: number;
+}
+
+function draftFrom(config: AlertConfig) {
+  return {
     telegramBotToken: "",
-    telegramChatId: "",
+    telegramChatId: config.telegramChatId ?? "",
     discordWebhook: "",
-    isTelegramEnabled: false,
-    isDiscordEnabled: false,
-    cpuThreshold: 85,
-  });
-  const [testing, setTesting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ text: string; ok: boolean } | null>(null);
+    isTelegramEnabled: config.isTelegramEnabled,
+    isDiscordEnabled: config.isDiscordEnabled,
+    removeToken: false,
+    removeWebhook: false,
+  };
+}
 
-  useEffect(() => {
-    if (!isOpen) return;
-    fetch("/api/v1/monitoring/alerts", {
-      headers: authHeaders(),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.config) {
-          setSettings({
-            telegramBotToken: data.config.telegramBotToken || "",
-            telegramChatId: data.config.telegramChatId || "",
-            discordWebhook: data.config.discordWebhook || "",
-            isTelegramEnabled: data.config.isTelegramEnabled || false,
-            isDiscordEnabled: data.config.isDiscordEnabled || false,
-            cpuThreshold: data.config.cpuThreshold || 85,
-          });
-        }
-      })
-      .catch(() => {});
+const copy = {
+  ar: {
+    close: "إغلاق إعدادات التنبيهات",
+    description: "اضبط قنوات تيليجرام وديسكورد واختبر وصول رسائلها.",
+    loading: "جارٍ تحميل إعدادات التنبيهات…",
+    loadError: "تعذّر تحميل إعدادات التنبيهات.",
+    retry: "إعادة المحاولة",
+    enableTelegram: "تفعيل تيليجرام",
+    enableDiscord: "تفعيل ديسكورد",
+    keepCredential: "بيانات الاعتماد محفوظة. اترك الحقل فارغًا للاحتفاظ بها.",
+    removeToken: "إزالة رمز البوت المحفوظ عند الحفظ",
+    removeWebhook: "إزالة رابط Webhook المحفوظ عند الحفظ",
+    sending: "جارٍ إرسال التنبيه…",
+    saving: "جارٍ حفظ الإعدادات…",
+    saved: "تم حفظ إعدادات التنبيهات.",
+    saveError: "تعذّر حفظ الإعدادات. راجع بيانات القنوات وأعد المحاولة.",
+    noChannels: "فعّل قناة واحدة على الأقل لإرسال تنبيه تجريبي.",
+    sent: "تم الإرسال",
+    failed: "تعذّر الإرسال",
+  },
+  en: {
+    close: "Close alert settings",
+    description: "Configure Telegram and Discord channels and test delivery.",
+    loading: "Loading alert settings…",
+    loadError: "Could not load alert settings.",
+    retry: "Retry",
+    enableTelegram: "Enable Telegram",
+    enableDiscord: "Enable Discord",
+    keepCredential: "A credential is saved. Leave this field blank to keep it.",
+    removeToken: "Remove the saved bot token on save",
+    removeWebhook: "Remove the saved webhook on save",
+    sending: "Sending test alert…",
+    saving: "Saving settings…",
+    saved: "Alert settings were saved.",
+    saveError: "Could not save settings. Check the channel details and retry.",
+    noChannels: "Enable at least one channel to send a test alert.",
+    sent: "Sent",
+    failed: "Delivery failed",
+  },
+};
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !testing) onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, testing, onClose]);
+const inputClass = "min-h-11 w-full rounded-lg border border-cyber-border bg-cyber-dark px-3 text-base text-white hover:border-slate-500 disabled:opacity-60";
+const outlineButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-cyber-border px-3 text-sm font-medium text-slate-200 hover:border-cyber-glow hover:text-white disabled:opacity-60";
 
+export function AlertSettingsModal({ lang, isOpen, onClose }: Props) {
   if (!isOpen) return null;
 
-  const handleSave = async () => {
+  return (
+    <Modal
+      title={translations[lang].settings}
+      description={copy[lang].description}
+      onClose={onClose}
+      closeLabel={copy[lang].close}
+    >
+      <AlertSettingsForm lang={lang} />
+    </Modal>
+  );
+}
+
+function AlertSettingsForm({ lang }: { lang: Language }) {
+  const t = translations[lang];
+  const labels = copy[lang];
+  const formRef = useRef<HTMLFormElement>(null);
+  const [config, setConfig] = useState<AlertConfig | null>(null);
+  const [draft, setDraft] = useState<ReturnType<typeof draftFrom> | null>(null);
+  const [loadError, setLoadError] = useState<number | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [pending, setPending] = useState<"save" | "test" | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; tone: "success" | "warning" | "error" } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadSettings() {
+      try {
+        const response = await fetch("/api/v1/monitoring/alerts", { signal: controller.signal, cache: "no-store" });
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setLoadError(response.status);
+          return;
+        }
+
+        const result: { success?: boolean; config?: AlertConfig } = await response.json();
+        if (controller.signal.aborted) return;
+        if (!result.success || !result.config) {
+          setLoadError(response.status);
+          return;
+        }
+
+        setConfig(result.config);
+        setDraft(draftFrom(result.config));
+      } catch {
+        if (!controller.signal.aborted) setLoadError(0);
+      }
+    }
+
+    void loadSettings();
+    return () => controller.abort();
+  }, [retry]);
+
+  function errorMessage(status: number, fallback: string) {
+    if (status === 401) return t.loginRequired;
+    if (status === 403) return t.permissionDenied;
+    return fallback;
+  }
+
+  if (loadError !== null) {
+    return (
+      <div className="space-y-3">
+        <p role="alert" className="text-sm text-rose-300">{errorMessage(loadError, labels.loadError)}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoadError(null);
+            setRetry((attempt) => attempt + 1);
+          }}
+          className={outlineButton}
+        >
+          {labels.retry}
+        </button>
+      </div>
+    );
+  }
+
+  if (!config || !draft) return <p role="status" className="text-sm text-slate-300">{labels.loading}</p>;
+
+  const settings = config;
+  const values = draft;
+
+  async function submit(action: "save" | "test") {
+    if (pending) return;
+    if (action === "test") {
+      if (!values.isTelegramEnabled && !values.isDiscordEnabled) {
+        setFeedback({ tone: "error", text: labels.noChannels });
+        return;
+      }
+      if (!formRef.current?.reportValidity()) return;
+    }
+
+    setPending(action);
+    setFeedback(null);
+    const failureMessage = action === "save" ? labels.saveError : t.alertSentFailed;
+
     try {
-      const res = await fetch("/api/v1/monitoring/alerts", {
+      const response = await fetch("/api/v1/monitoring/alerts", {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(settings),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: action === "test" ? "TEST_ALERT" : undefined,
+          telegramBotToken: values.removeToken ? null : values.telegramBotToken.trim() || undefined,
+          telegramChatId: values.telegramChatId.trim(),
+          discordWebhook: values.removeWebhook ? null : values.discordWebhook.trim() || undefined,
+          isTelegramEnabled: values.isTelegramEnabled,
+          isDiscordEnabled: values.isDiscordEnabled,
+          cpuThreshold: settings.cpuThreshold,
+        }),
       });
-      const data = await res.json().catch(() => null);
-      if (res.ok) {
-        setStatusMsg({ text: t.saveSettings + " - OK!", ok: true });
-        setTimeout(() => setStatusMsg(null), 3000);
+
+      if (!response.ok) {
+        setFeedback({ tone: "error", text: errorMessage(response.status, failureMessage) });
+        return;
+      }
+
+      const result: { success?: boolean; config?: AlertConfig; telegram?: boolean; discord?: boolean } = await response.json();
+      if (!result.success) {
+        setFeedback({ tone: "error", text: failureMessage });
+        return;
+      }
+
+      if (action === "save") {
+        if (!result.config) {
+          setFeedback({ tone: "error", text: failureMessage });
+          return;
+        }
+        setConfig(result.config);
+        setDraft(draftFrom(result.config));
+        setFeedback({ tone: "success", text: labels.saved });
       } else {
-        setStatusMsg({
-          text: data?.error || (isRtl ? "تعذر حفظ الإعدادات" : "Error saving settings"),
-          ok: false,
+        const channels = [
+          ...(values.isTelegramEnabled ? [{ name: "Telegram", sent: result.telegram === true }] : []),
+          ...(values.isDiscordEnabled ? [{ name: "Discord", sent: result.discord === true }] : []),
+        ];
+        const sent = channels.filter((channel) => channel.sent).length;
+        setFeedback({
+          tone: sent === channels.length ? "success" : sent > 0 ? "warning" : "error",
+          text: channels.map((channel) => channel.name + " · " + (channel.sent ? labels.sent : labels.failed)).join(" / "),
         });
       }
     } catch {
-      setStatusMsg({
-        text: isRtl ? "تعذر حفظ الإعدادات" : "Error saving settings",
-        ok: false,
-      });
-    }
-  };
-
-  const handleTest = async () => {
-    setTesting(true);
-    setStatusMsg(null);
-    try {
-      const res = await fetch("/api/v1/monitoring/alerts", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ...settings, action: "TEST_ALERT" }),
-      });
-      const data = await res.json();
-      if (res.ok && (data.telegram || data.discord)) {
-        setStatusMsg({ text: t.alertSentSuccess, ok: true });
-      } else {
-        setStatusMsg({ text: data?.error || t.alertSentFailed, ok: false });
-      }
-    } catch {
-      setStatusMsg({ text: t.alertSentFailed, ok: false });
+      setFeedback({ tone: "error", text: failureMessage });
     } finally {
-      setTesting(false);
+      setPending(null);
     }
-  };
+  }
 
   return (
-    <div
-      dir={isRtl ? "rtl" : "ltr"}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="alert-settings-title"
-      onClick={() => !testing && onClose()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-lg p-4"
+    <form
+      ref={formRef}
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit("save");
+      }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl glass-modal border-gradient p-6 space-y-5 relative overflow-hidden"
-      >
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent" />
-
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.12] pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-cyan-500/20 border border-white/[0.2] text-cyan-200">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <h3 id="alert-settings-title" className="text-lg font-bold text-white tracking-tight">{t.settings}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.cancel || "Close"}
-            className="rounded-lg p-1.5 text-slate-300 hover:text-white hover:bg-white/[0.1] transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Telegram Glass Card */}
-        <div className="space-y-3 rounded-2xl glass-card p-4">
-          <div className="flex items-center justify-between">
-            <label htmlFor="toggle-telegram" className="text-sm font-semibold text-white cursor-pointer">
-              {t.telegramAlerts}
-            </label>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                id="toggle-telegram"
-                type="checkbox"
-                checked={settings.isTelegramEnabled}
-                onChange={(e) => setSettings({ ...settings, isTelegramEnabled: e.target.checked })}
-                className="sr-only peer"
-              />
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-all duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-400/70 ${
-                  settings.isTelegramEnabled
-                    ? "bg-gradient-to-r from-cyan-500 to-indigo-500 border-cyan-300/60 shadow-[0_0_12px_-2px_rgba(34,211,238,0.55)]"
-                    : "bg-white/[0.1] border-white/[0.18]"
-                }`}
-              >
-                <span
-                  className={`h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-all duration-200 ${
-                    settings.isTelegramEnabled ? "ms-4" : "ms-0"
-                  }`}
-                />
-              </span>
-            </label>
-          </div>
+      <fieldset disabled={pending !== null} className="min-w-0 space-y-2 rounded-xl border border-cyber-border bg-cyber-card/60 p-3 sm:p-4">
+        <legend className="px-1 text-sm font-semibold text-white">{t.telegramAlerts}</legend>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-200">
           <input
-            type="text"
-            dir="ltr"
-            aria-label={t.botToken}
-            placeholder={t.botToken}
-            value={settings.telegramBotToken}
-            onChange={(e) => setSettings({ ...settings, telegramBotToken: e.target.value })}
-            className="w-full rounded-xl glass-well px-3.5 py-2 text-sm font-mono text-white placeholder-slate-400 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/25 focus:outline-none transition-all"
+            name="telegram-enabled"
+            type="checkbox"
+            checked={draft.isTelegramEnabled}
+            onChange={(event) => setDraft({ ...draft, isTelegramEnabled: event.target.checked, removeToken: false })}
+            className="h-4 w-4 accent-cyber-glow"
           />
+          {labels.enableTelegram}
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium text-slate-200">
+          <span>{t.botToken}</span>
           <input
-            type="text"
+            name="telegram-bot-token"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
             dir="ltr"
-            aria-label={t.chatId}
-            placeholder={t.chatId}
-            value={settings.telegramChatId}
-            onChange={(e) => setSettings({ ...settings, telegramChatId: e.target.value })}
-            className="w-full rounded-xl glass-well px-3.5 py-2 text-sm font-mono text-white placeholder-slate-400 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/25 focus:outline-none transition-all"
+            value={draft.telegramBotToken}
+            onChange={(event) => setDraft({ ...draft, telegramBotToken: event.target.value })}
+            required={draft.isTelegramEnabled && !config.telegramBotTokenConfigured}
+            disabled={draft.removeToken}
+            aria-describedby={config.telegramBotTokenConfigured && !draft.removeToken ? "telegram-token-hint" : undefined}
+            className={inputClass}
           />
-        </div>
-
-        {/* Discord Glass Card */}
-        <div className="space-y-3 rounded-2xl glass-card p-4">
-          <div className="flex items-center justify-between">
-            <label htmlFor="toggle-discord" className="text-sm font-semibold text-white cursor-pointer">
-              {t.discordAlerts}
-            </label>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                id="toggle-discord"
-                type="checkbox"
-                checked={settings.isDiscordEnabled}
-                onChange={(e) => setSettings({ ...settings, isDiscordEnabled: e.target.checked })}
-                className="sr-only peer"
-              />
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-all duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-400/70 ${
-                  settings.isDiscordEnabled
-                    ? "bg-gradient-to-r from-cyan-500 to-indigo-500 border-cyan-300/60 shadow-[0_0_12px_-2px_rgba(34,211,238,0.55)]"
-                    : "bg-white/[0.1] border-white/[0.18]"
-                }`}
-              >
-                <span
-                  className={`h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-all duration-200 ${
-                    settings.isDiscordEnabled ? "ms-4" : "ms-0"
-                  }`}
-                />
-              </span>
-            </label>
-          </div>
-          <input
-            type="text"
-            dir="ltr"
-            aria-label={t.webhookURL}
-            placeholder={t.webhookURL}
-            value={settings.discordWebhook}
-            onChange={(e) => setSettings({ ...settings, discordWebhook: e.target.value })}
-            className="w-full rounded-xl glass-well px-3.5 py-2 text-sm font-mono text-white placeholder-slate-400 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/25 focus:outline-none transition-all"
-          />
-        </div>
-
-        {/* CPU Alert Threshold */}
-        <div className="space-y-2.5 rounded-2xl glass-card p-4">
-          <div className="flex items-center justify-between">
-            <label htmlFor="cpu-threshold-range" className="text-sm font-semibold text-white">
-              {t.cpuAlertThreshold}
-            </label>
-            <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-cyan-200">
-              {settings.cpuThreshold}%
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <input
-              id="cpu-threshold-range"
-              type="range"
-              min={10}
-              max={100}
-              value={settings.cpuThreshold}
-              onChange={(e) => setSettings({ ...settings, cpuThreshold: Number(e.target.value) })}
-              className="flex-1 accent-cyan-400 cursor-pointer"
-            />
-            <input
-              type="number"
-              aria-label={t.cpuAlertThreshold}
-              min={10}
-              max={100}
-              value={settings.cpuThreshold}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                const clamped = Number.isNaN(parsed) ? 85 : Math.min(100, Math.max(10, parsed));
-                setSettings({ ...settings, cpuThreshold: clamped });
-              }}
-              className="w-20 rounded-xl glass-well px-2.5 py-1.5 text-center font-mono text-xs font-semibold tabular-nums text-white focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/25 focus:outline-none transition-all"
-            />
-          </div>
-        </div>
-
-        {/* Status Message */}
-        {statusMsg && (
-          <div
-            role="status"
-            className={`flex items-center gap-2 rounded-xl p-3 text-xs font-medium backdrop-blur-md ${
-              statusMsg.ok
-                ? "bg-emerald-500/15 text-emerald-200 border border-emerald-400/35"
-                : "bg-rose-500/15 text-rose-200 border border-rose-400/35"
-            }`}
-          >
-            {statusMsg.ok ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0" />
-            ) : (
-              <AlertTriangle className="h-4 w-4 text-rose-300 shrink-0" />
-            )}
-            <span>{statusMsg.text}</span>
-          </div>
+        </label>
+        {config.telegramBotTokenConfigured && !draft.removeToken && (
+          <p id="telegram-token-hint" className="text-xs text-slate-400">{labels.keepCredential}</p>
         )}
+        {config.telegramBotTokenConfigured && !draft.isTelegramEnabled && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-300">
+            <input
+              name="remove-telegram-token"
+              type="checkbox"
+              checked={draft.removeToken}
+              onChange={(event) => setDraft({ ...draft, removeToken: event.target.checked, telegramBotToken: "" })}
+              className="h-4 w-4 shrink-0 accent-cyber-glow"
+            />
+            {labels.removeToken}
+          </label>
+        )}
+        <label className="block space-y-1.5 text-sm font-medium text-slate-200">
+          <span>{t.chatId}</span>
+          <input
+            name="telegram-chat-id"
+            autoComplete="off"
+            spellCheck={false}
+            dir="ltr"
+            value={draft.telegramChatId}
+            onChange={(event) => setDraft({ ...draft, telegramChatId: event.target.value })}
+            required={draft.isTelegramEnabled}
+            className={inputClass}
+          />
+        </label>
+      </fieldset>
 
-        {/* Actions */}
-        <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/[0.12]">
-          <button
-            type="button"
-            onClick={handleTest}
-            disabled={testing}
-            className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 backdrop-blur-md px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-all disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span>{testing ? (isRtl ? "جاري الإرسال..." : "Sending...") : t.testAlert}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 px-5 py-2 text-xs font-bold text-white border border-white/25 shadow-[0_6px_22px_-4px_rgba(99,102,241,0.55)] transition-all"
-          >
-            {t.saveSettings}
-          </button>
-        </div>
+      <fieldset disabled={pending !== null} className="min-w-0 space-y-2 rounded-xl border border-cyber-border bg-cyber-card/60 p-3 sm:p-4">
+        <legend className="px-1 text-sm font-semibold text-white">{t.discordAlerts}</legend>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input
+            name="discord-enabled"
+            type="checkbox"
+            checked={draft.isDiscordEnabled}
+            onChange={(event) => setDraft({ ...draft, isDiscordEnabled: event.target.checked, removeWebhook: false })}
+            className="h-4 w-4 accent-cyber-glow"
+          />
+          {labels.enableDiscord}
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium text-slate-200">
+          <span>{t.webhookURL}</span>
+          <input
+            name="discord-webhook"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            dir="ltr"
+            value={draft.discordWebhook}
+            onChange={(event) => setDraft({ ...draft, discordWebhook: event.target.value })}
+            required={draft.isDiscordEnabled && !config.discordWebhookConfigured}
+            disabled={draft.removeWebhook}
+            aria-describedby={config.discordWebhookConfigured && !draft.removeWebhook ? "discord-webhook-hint" : undefined}
+            className={inputClass}
+          />
+        </label>
+        {config.discordWebhookConfigured && !draft.removeWebhook && (
+          <p id="discord-webhook-hint" className="text-xs text-slate-400">{labels.keepCredential}</p>
+        )}
+        {config.discordWebhookConfigured && !draft.isDiscordEnabled && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-300">
+            <input
+              name="remove-discord-webhook"
+              type="checkbox"
+              checked={draft.removeWebhook}
+              onChange={(event) => setDraft({ ...draft, removeWebhook: event.target.checked, discordWebhook: "" })}
+              className="h-4 w-4 shrink-0 accent-cyber-glow"
+            />
+            {labels.removeWebhook}
+          </label>
+        )}
+      </fieldset>
+
+      {feedback && (
+        <p
+          role={feedback.tone === "error" ? "alert" : "status"}
+          className={"rounded-lg border p-3 text-sm " + (feedback.tone === "success"
+            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+            : feedback.tone === "warning"
+              ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-200")}
+        >
+          {feedback.text}
+        </p>
+      )}
+
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={() => void submit("test")} disabled={pending !== null} className={outlineButton}>
+          <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {pending === "test" ? labels.sending : t.testAlert}
+        </button>
+        <button
+          type="submit"
+          disabled={pending !== null}
+          className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
+        >
+          {pending === "save" ? labels.saving : t.saveSettings}
+        </button>
       </div>
-    </div>
+    </form>
   );
 }

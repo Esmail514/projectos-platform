@@ -1,61 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { hashPassword, createSession, generateApiKey, getUserPermissions, setSessionCookie } from "@/lib/auth";
+import { hashPassword, createSession, generateApiKey, getUserPermissions, isSelfSignupEnabled } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSelfSignupEnabled()) {
+      return NextResponse.json({ success: false, error: "Self-registration is disabled" }, { status: 403 });
+    }
     const { email, name, password } = await req.json();
 
-    if (!email || !name || !password) {
+    if (typeof email !== "string" || !email.trim() || email.length > 254 ||
+      typeof name !== "string" || !name.trim() || name.length > 160 ||
+      typeof password !== "string" || password.length < 8 || password.length > 256) {
       return NextResponse.json(
-        { success: false, error: "Name, email, and password are required" },
-        { status: 400 }
-      );
-    }
-
-    if (typeof email !== "string" || typeof name !== "string" || typeof password !== "string") {
-      return NextResponse.json(
-        { success: false, error: "Invalid registration payload" },
+        { success: false, error: "A name, email, and password of 8–256 characters are required" },
         { status: 400 }
       );
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (existing) {
       return NextResponse.json(
-        { success: false, error: "Invalid email address format" },
+        { success: false, error: "User with this email already exists" },
         { status: 400 }
       );
     }
 
-    if (password.length < 6 || password.length > 128) {
-      return NextResponse.json(
-        { success: false, error: "Password must be between 6 and 128 characters" },
-        { status: 400 }
-      );
-    }
-
-    const user = await prisma.$transaction(async (tx) => {
-      const existing = await tx.user.findUnique({
-        where: { email: normalizedEmail },
-      });
-
-      if (existing) {
-        throw new Error("DUPLICATE_EMAIL");
-      }
-
-      const usersCount = await tx.user.count();
-      const role = usersCount === 0 ? "SUPER_ADMIN" : "DEVELOPER";
-
-      return tx.user.create({
-        data: {
-          email: normalizedEmail,
-          name: name.trim(),
-          passwordHash: hashPassword(password),
-          role,
-          apiKey: generateApiKey(),
-        },
-      });
+    const user = await prisma.user.create({
+      data: {
+        email: normalizedEmail,
+        name: name.trim(),
+        passwordHash: await hashPassword(password),
+        role: "VIEWER",
+        apiKey: generateApiKey(),
+      },
     });
 
     const session = await createSession(user.id);
@@ -77,16 +59,16 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
 
-    setSessionCookie(response, req, session.token);
+    response.cookies.set("projectos_session", session.token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 30 * 24 * 60 * 60,
+    });
 
     return response;
   } catch (err: any) {
-    if (err?.message === "DUPLICATE_EMAIL") {
-      return NextResponse.json(
-        { success: false, error: "User with this email already exists" },
-        { status: 400 }
-      );
-    }
-    return NextResponse.json({ success: false, error: "Registration failed" }, { status: 500 });
+    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }

@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "./db";
 import { Permission, User, UserRole } from "@/types";
@@ -51,19 +52,36 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, Record<Permission, boole
   },
 };
 
+const scrypt = promisify(crypto.scrypt);
+
+export function isUserRole(role: unknown): role is UserRole {
+  return typeof role === "string" && Object.hasOwn(ROLE_DEFAULT_PERMISSIONS, role);
+}
+
+export function isPermissionOverrides(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([permission, enabled]) =>
+    Object.hasOwn(ROLE_DEFAULT_PERMISSIONS.VIEWER, permission) && typeof enabled === "boolean"
+  );
+}
+
+export function isSelfSignupEnabled() {
+  return process.env.PROJECTOS_ALLOW_SELF_SIGNUP === "true";
+}
+
 // Password Hashing via Node.js crypto scrypt
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derivedKey = crypto.scryptSync(password, salt, 64);
+  const derivedKey = (await scrypt(password, salt, 64)) as Buffer;
   return `${salt}:${derivedKey.toString("hex")}`;
 }
 
-export function verifyPassword(password: string, combinedHash: string): boolean {
+export async function verifyPassword(password: string, combinedHash: string): Promise<boolean> {
   try {
     const [salt, key] = combinedHash.split(":");
     if (!salt || !key) return false;
     const keyBuffer = Buffer.from(key, "hex");
-    const derivedKey = crypto.scryptSync(password, salt, 64);
+    const derivedKey = (await scrypt(password, salt, 64)) as Buffer;
     return crypto.timingSafeEqual(keyBuffer, derivedKey);
   } catch {
     return false;
@@ -86,41 +104,42 @@ export async function createSession(userId: string) {
       token,
       expiresAt,
     },
-    include: {
-      user: true,
-    },
+    select: { token: true },
   });
 
   return session;
 }
 
 // Get User Permissions (combines role defaults + custom overrides)
+export function getPermissionOverrides(raw: string | Partial<Record<Permission, boolean>> | null | undefined) {
+  const permissions: Partial<Record<Permission, boolean>> = {};
+  try {
+    const overrides = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (overrides && typeof overrides === "object") {
+      for (const permission of Object.keys(ROLE_DEFAULT_PERMISSIONS.VIEWER) as Permission[]) {
+        if (Object.hasOwn(overrides, permission) && typeof overrides[permission] === "boolean") {
+          permissions[permission] = overrides[permission];
+        }
+      }
+    }
+  } catch {
+    // Invalid legacy values are ignored.
+  }
+  return permissions;
+}
+
 export function getUserPermissions(user: {
   role: string;
-  permissions?: string | Record<Permission, boolean> | null;
+  permissions?: string | Partial<Record<Permission, boolean>> | null;
 }): Record<Permission, boolean> {
-  const role = (user.role as UserRole) || "VIEWER";
-  const defaults = ROLE_DEFAULT_PERMISSIONS[role] || ROLE_DEFAULT_PERMISSIONS.VIEWER;
-
-  if (!user.permissions) {
-    return defaults;
-  }
-
-  if (typeof user.permissions === "object") {
-    return { ...defaults, ...user.permissions };
-  }
-
-  try {
-    const overrides = JSON.parse(user.permissions);
-    return { ...defaults, ...overrides };
-  } catch {
-    return defaults;
-  }
+  const role = isUserRole(user.role) ? user.role : "VIEWER";
+  const defaults = ROLE_DEFAULT_PERMISSIONS[role];
+  return role === "SUPER_ADMIN" ? defaults : { ...defaults, ...getPermissionOverrides(user.permissions) };
 }
 
 // Check Permission
 export function hasPermission(
-  user: { role: string; permissions?: string | Record<Permission, boolean> | null },
+  user: Parameters<typeof getUserPermissions>[0],
   permission: Permission
 ): boolean {
   if (user.role === "SUPER_ADMIN") return true;
@@ -128,73 +147,20 @@ export function hasPermission(
   return !!perms[permission];
 }
 
-// Serialize DB user without sensitive fields such as passwordHash
-export function serializeSafeUser(dbUser: {
-  id: string;
-  email: string;
-  name: string;
-  role: string;
-  isActive: boolean;
-  apiKey: string | null;
-  permissions?: string | Record<Permission, boolean> | null;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-}): { user: User; permissions: Record<Permission, boolean> } {
-  const permissions = getUserPermissions(dbUser);
-  return {
-    user: {
-      id: dbUser.id,
-      email: dbUser.email,
-      name: dbUser.name,
-      role: (dbUser.role as UserRole) || "VIEWER",
-      isActive: dbUser.isActive,
-      apiKey: dbUser.apiKey,
-      permissions,
-      createdAt: dbUser.createdAt instanceof Date ? dbUser.createdAt.toISOString() : dbUser.createdAt,
-      updatedAt: dbUser.updatedAt instanceof Date ? dbUser.updatedAt.toISOString() : dbUser.updatedAt,
-    },
-    permissions,
-  };
+export function canManageUser(
+  actor: Parameters<typeof hasPermission>[0],
+  target: Parameters<typeof hasPermission>[0]
+) {
+  if (actor.role === "SUPER_ADMIN") return true;
+  if (target.role === "SUPER_ADMIN" || target.role === "ADMIN") return false;
+  const actorPermissions = getUserPermissions(actor);
+  return (Object.keys(actorPermissions) as Permission[]).every((permission) =>
+    actorPermissions[permission] || !hasPermission(target, permission)
+  );
 }
 
-// Resolve authenticated user from a session token (usable in Server Components & API routes)
-export async function getSessionAuthFromToken(token?: string | null): Promise<{
-  user: User | null;
-  permissions: Record<Permission, boolean>;
-}> {
-  if (!token) {
-    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-  }
-
-  try {
-    const session = await prisma.session.findUnique({
-      where: { token },
-      include: { user: true },
-    });
-
-    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-    }
-
-    return serializeSafeUser(session.user);
-  } catch {
-    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-  }
-}
-
-// Set HTTP-only session cookie with HTTPS-aware secure flag
-export function setSessionCookie(response: NextResponse, req: NextRequest, token: string): void {
-  const isHttps =
-    req.nextUrl.protocol === "https:" ||
-    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
-
-  response.cookies.set("projectos_session", token, {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 30 * 24 * 60 * 60, // 30 days
-  });
+export function getBearerToken(req: NextRequest) {
+  return req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
 }
 
 // Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key)
@@ -210,24 +176,46 @@ export async function getCurrentUser(req: NextRequest): Promise<{
         where: { apiKey, isActive: true },
       });
       if (user) {
-        return serializeSafeUser(user);
+        return {
+          user: user as unknown as User,
+          permissions: getUserPermissions(user),
+        };
       }
     }
 
-    // 2. Check Authorization Bearer header
-    let token: string | undefined;
-    const authHeader = req.headers.get("authorization");
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7).trim();
-    }
+    const token = getBearerToken(req) ?? req.cookies.get("projectos_session")?.value;
 
-    // 3. Check projectos_session cookie
     if (!token) {
-      token = req.cookies.get("projectos_session")?.value;
+      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
     }
 
-    return await getSessionAuthFromToken(token);
+    const session = await prisma.session.findUnique({
+      where: { token },
+      include: { user: true },
+    });
+
+    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+    }
+
+    return {
+      user: session.user as unknown as User,
+      permissions: getUserPermissions(session.user),
+    };
   } catch {
     return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
   }
+}
+
+export async function requireUser(req: NextRequest, permission?: Permission) {
+  const { user } = await getCurrentUser(req);
+  if (!user) {
+    return { error: NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 }) };
+  }
+  if (permission && !hasPermission(user, permission)) {
+    return {
+      error: NextResponse.json({ success: false, error: `Access denied: ${permission} permission required` }, { status: 403 }),
+    };
+  }
+  return { user };
 }

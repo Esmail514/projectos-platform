@@ -1,166 +1,198 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { Check, Copy, ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Modal } from "@/components/Modal";
 import { Language, translations } from "@/lib/i18n";
-import { authHeaders } from "@/lib/client-auth";
-import { X, BookOpen, Terminal, Copy, Check } from "lucide-react";
+
+interface OpenAPISpec {
+  openapi: string;
+  paths: Record<string, Partial<Record<"get" | "post" | "delete", { summary?: string }>>>;
+}
+
+const copy = {
+  ar: {
+    close: "إغلاق التوثيق",
+    description: "مسارات REST المتاحة للجداول في مشاريعك.",
+    permissions: "تتطلب الطلبات المصادقة. تتطلب إضافة السجلات وحذفها الصلاحية المقابلة لكل إجراء.",
+    raw: "فتح ملف OpenAPI بصيغة JSON",
+    retry: "إعادة المحاولة",
+    loading: "جارٍ تحميل التوثيق…",
+    error: "تعذّر تحميل توثيق API.",
+    empty: "أنشئ جدولًا في أحد المشاريع لتظهر مساراته هنا.",
+    copyPath: "نسخ المسار",
+    clipboardError: "تعذّر النسخ. يمكنك تحديد المسار ونسخه يدويًا.",
+    get: "قراءة السجلات",
+    post: "إضافة سجل",
+    delete: "حذف سجل بمعرّفه",
+  },
+  en: {
+    close: "Close documentation",
+    description: "Available REST endpoints for your project tables.",
+    permissions: "Authenticate each request. Creating and deleting records require their respective permissions.",
+    raw: "Open OpenAPI JSON",
+    retry: "Retry",
+    loading: "Loading API documentation…",
+    error: "Could not load API documentation.",
+    empty: "Create a table in a project to see its endpoints here.",
+    copyPath: "Copy path",
+    clipboardError: "Could not copy the path. Select the path to copy it manually.",
+    get: "List records",
+    post: "Create a record",
+    delete: "Delete a record by ID",
+  },
+};
+
+const methods = [
+  { key: "get", color: "bg-sky-500/15 text-sky-300" },
+  { key: "post", color: "bg-emerald-500/15 text-emerald-300" },
+  { key: "delete", color: "bg-rose-500/15 text-rose-300" },
+] as const;
 
 interface Props {
   lang: Language;
   isOpen: boolean;
   onClose: () => void;
+  projectId?: string;
 }
 
-export function APIDocumentationModal({ lang, isOpen, onClose }: Props) {
-  const t = translations[lang];
-  const isRtl = lang === "ar";
-  const [spec, setSpec] = useState<any>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    fetch("/api/v1/docs", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((data) => setSpec(data))
-      .catch(() => {});
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
+export function APIDocumentationModal({ lang, isOpen, onClose, projectId }: Props) {
   if (!isOpen) return null;
 
-  const copySnippet = (key: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
-
-  const paths = spec?.paths || {};
-  const pathKeys = Object.keys(paths);
-
   return (
-    <div
-      dir={isRtl ? "rtl" : "ltr"}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="api-docs-modal-title"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-lg p-4"
+    <Modal
+      title={translations[lang].apiDocs}
+      description={copy[lang].description}
+      onClose={onClose}
+      closeLabel={copy[lang].close}
+      className="max-w-3xl"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-3xl glass-modal border-gradient p-6 space-y-6 relative"
-      >
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent" />
+      <DocumentationContent key={projectId} lang={lang} projectId={projectId} />
+    </Modal>
+  );
+}
 
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.12] pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-cyan-500/20 border border-white/[0.2] text-cyan-200 shrink-0">
-              <BookOpen className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 id="api-docs-modal-title" className="text-lg font-bold text-white tracking-tight">{t.apiDocs}</h2>
-              <p className="text-xs text-slate-300">
-                {isRtl
-                  ? "مواصفات OpenAPI 3.0 ونقاط الـ API المولدة تلقائياً"
-                  : "OpenAPI 3.0 specification & auto-generated endpoints"}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.cancel || "Close"}
-            className="rounded-lg p-1.5 text-slate-300 hover:text-white hover:bg-white/[0.1] transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+export function DocumentationContent({ lang, projectId }: { lang: Language; projectId?: string }) {
+  const t = translations[lang];
+  const labels = copy[lang];
+  const url = projectId ? `/api/v1/docs?projectId=${encodeURIComponent(projectId)}` : "/api/v1/docs";
+  const [spec, setSpec] = useState<OpenAPISpec | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [clipboard, setClipboard] = useState<{ path: string; ok: boolean } | null>(null);
 
-        {/* Endpoint Cards List */}
-        {pathKeys.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/[0.16] glass-card py-12 px-6 text-center text-sm text-slate-300">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl glass-well text-cyan-300">
-              <Terminal className="h-5 w-5" />
-            </div>
-            <p className="max-w-md leading-relaxed">
-              {isRtl
-                ? "لا توجد جداول معرفة بعد. أنشئ جداول في مشاريعك لتوليد نقاط REST تلقائياً!"
-                : "No tables defined yet. Create tables in your projects to dynamically generate REST endpoints!"}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {pathKeys.map((path) => {
-              const methods = paths[path];
-              return (
-                <div
-                  key={path}
-                  className="rounded-2xl glass-card p-4 space-y-3 hover:border-cyan-300/40 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span
-                      dir="ltr"
-                      className="font-mono text-sm font-semibold text-cyan-200 tracking-tight break-all"
-                    >
-                      {path}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copySnippet(path, path)}
-                      className="inline-flex items-center gap-1.5 rounded-lg glass-pill px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-white hover:border-cyan-300/45 transition-colors shrink-0"
-                    >
-                      {copiedKey === path ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-300" />
-                          <span className="text-emerald-300">{t.copied}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>{t.copy}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+  useEffect(() => {
+    const controller = new AbortController();
 
-                  <div className="space-y-2">
-                    {methods.get && (
-                      <div className="flex items-center gap-3 rounded-xl glass-well px-3 py-2 text-xs">
-                        <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-cyan-200 tracking-wider shrink-0">
-                          GET
-                        </span>
-                        <span className="text-slate-200">{methods.get.summary}</span>
-                      </div>
-                    )}
-                    {methods.post && (
-                      <div className="flex items-center gap-3 rounded-xl glass-well px-3 py-2 text-xs">
-                        <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-200 tracking-wider shrink-0">
-                          POST
-                        </span>
-                        <span className="text-slate-200">{methods.post.summary}</span>
-                      </div>
-                    )}
-                    {methods.delete && (
-                      <div className="flex items-center gap-3 rounded-xl glass-well px-3 py-2 text-xs">
-                        <span className="rounded-md border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-200 tracking-wider shrink-0">
-                          DELETE
-                        </span>
-                        <span className="text-slate-200">{methods.delete.summary}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+    async function loadDocumentation() {
+      try {
+        const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setErrorStatus(response.status);
+          return;
+        }
+
+        const result: OpenAPISpec = await response.json();
+        if (controller.signal.aborted) return;
+        if (!result.openapi || !result.paths) {
+          setErrorStatus(response.status);
+          return;
+        }
+
+        setSpec(result);
+      } catch {
+        if (!controller.signal.aborted) setErrorStatus(0);
+      }
+    }
+
+    void loadDocumentation();
+    return () => controller.abort();
+  }, [retry, url]);
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      setClipboard({ path, ok: true });
+    } catch {
+      setClipboard({ path, ok: false });
+    }
+  }
+
+  if (errorStatus !== null) {
+    return (
+      <div className="space-y-3">
+        <p role="alert" className="text-sm text-rose-300">
+          {errorStatus === 401 ? t.loginRequired : errorStatus === 403 ? t.permissionDenied : labels.error}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setErrorStatus(null);
+            setRetry((attempt) => attempt + 1);
+          }}
+          className="min-h-11 rounded-lg border border-cyber-border px-3 text-sm font-medium text-slate-200 hover:border-cyber-glow hover:text-white"
+        >
+          {labels.retry}
+        </button>
       </div>
+    );
+  }
+
+  if (!spec) return <p role="status" className="text-sm text-slate-300">{labels.loading}</p>;
+
+  const paths = Object.entries(spec.paths);
+  return (
+    <div className="space-y-4">
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-cyber-border px-3 text-sm font-medium text-cyber-glow hover:border-cyber-glow"
+      >
+        {labels.raw}
+        <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </a>
+      <p className="text-sm text-slate-400">{labels.permissions}</p>
+
+      {paths.length === 0 ? (
+        <p className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4 text-sm text-slate-300">{labels.empty}</p>
+      ) : (
+        <ul className="space-y-3">
+          {paths.map(([path, operations]) => {
+            const copied = clipboard?.path === path && clipboard.ok;
+            return (
+              <li key={path} className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card/60 p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <code dir="ltr" translate="no" className="min-w-0 text-xs font-semibold text-white [overflow-wrap:anywhere] sm:text-sm">
+                    {path}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copyPath(path)}
+                    className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-cyber-border px-3 text-sm text-slate-200 hover:border-cyber-glow hover:text-white"
+                  >
+                    {copied ? <Check className="h-4 w-4 text-emerald-300" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                    {copied ? t.copied : labels.copyPath}
+                  </button>
+                </div>
+                <ul className="flex flex-wrap gap-2">
+                  {methods.filter(({ key }) => operations[key]).map(({ key, color }) => (
+                    <li key={key} className="flex flex-wrap items-center gap-2 rounded-lg bg-cyber-dark px-2.5 py-2 text-xs text-slate-300">
+                      <code dir="ltr" translate="no" className={"rounded px-1.5 py-0.5 font-semibold uppercase " + color}>{key}</code>
+                      {labels[key]}
+                    </li>
+                  ))}
+                </ul>
+                {clipboard?.path === path && !clipboard.ok && (
+                  <p role="alert" className="text-sm text-rose-300">{labels.clipboardError}</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <span role="status" className="sr-only">{clipboard?.ok ? t.copied : ""}</span>
     </div>
   );
 }
