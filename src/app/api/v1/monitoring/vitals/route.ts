@@ -1,38 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getFullServerTelemetry } from "@/lib/monitoring-service";
-import { prisma } from "@/lib/db";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { getSystemVitals, getTelemetryStats } from "@/lib/monitoring-service";
 
 export async function GET(req: NextRequest) {
   try {
-    const [{ user }, usersCount] = await Promise.all([
-      getCurrentUser(req),
-      prisma.user.count(),
-    ]);
-
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required for server telemetry" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "view_monitoring")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: view_monitoring permission required" },
-          { status: 403 }
-        );
-      }
+    const auth = await requireUser(req, "view_monitoring");
+    if (auth.error) return auth.error;
+    const projectId = req.nextUrl.searchParams.get("projectId");
+    if (projectId !== null && !/^[a-z0-9-]{1,100}$/i.test(projectId)) {
+      return NextResponse.json({ success: false, error: "Invalid project identifier" }, { status: 400 });
     }
-
-    const telemetry = await getFullServerTelemetry();
+    const vitals = getSystemVitals();
+    const stats = await getTelemetryStats(projectId ?? undefined);
 
     return NextResponse.json({
       success: true,
-      ...telemetry,
-      telemetry,
+      vitals,
+      stats,
     });
   } catch {
-    return NextResponse.json({ success: false, error: "Telemetry unavailable" }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not load observability metrics" }, { status: 500 });
   }
 }

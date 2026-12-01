@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isSelfSignupEnabled } from "@/lib/auth";
 
 export async function GET(req: NextRequest) {
   try {
@@ -9,6 +9,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         success: false,
         authenticated: false,
+        registrationEnabled: isSelfSignupEnabled(),
         user: null,
         permissions,
       }, { status: 401 });
@@ -17,12 +18,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       authenticated: true,
+      registrationEnabled: isSelfSignupEnabled(),
       user: {
         id: user.id,
         email: user.email,
         name: user.name,
         role: user.role,
-        apiKey: user.apiKey,
         permissions,
       },
       permissions,

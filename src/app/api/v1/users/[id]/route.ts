@@ -1,201 +1,133 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getCurrentUser, hasPermission, hashPassword, generateApiKey, getUserPermissions } from "@/lib/auth";
+import {
+  canManageUser,
+  generateApiKey,
+  getPermissionOverrides,
+  getUserPermissions,
+  hashPassword,
+  isPermissionOverrides,
+  isUserRole,
+  requireUser,
+} from "@/lib/auth";
 
-// PATCH /api/v1/users/[id] - Update user, role, permissions, status
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+type Context = { params: Promise<{ id: string }> };
+
+export async function PATCH(req: NextRequest, { params }: Context) {
   try {
-    const { user: currentUser } = await getCurrentUser(req);
-    if (!currentUser) {
-      return NextResponse.json(
-        { success: false, error: "Authentication required" },
-        { status: 401 }
-      );
-    }
-    if (!hasPermission(currentUser, "manage_users")) {
-      return NextResponse.json(
-        { success: false, error: "Access Denied: manage_users permission required" },
-        { status: 403 }
-      );
-    }
+    const auth = await requireUser(req, "manage_users");
+    if (auth.error) return auth.error;
 
     const { id } = await params;
-    const body = await req.json();
-    const { name, role, permissions, isActive, password, resetApiKey } = body;
-
-    const targetUser = await prisma.user.findUnique({ where: { id } });
-    if (!targetUser) {
-      return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+    const patch = await req.json();
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      return NextResponse.json({ success: false, error: "User changes must be a JSON object" }, { status: 400 });
+    }
+    const { name, role, permissions, isActive, password, resetApiKey } = patch;
+    if ((name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 160)) ||
+      (role !== undefined && !isUserRole(role)) || (permissions != null && !isPermissionOverrides(permissions)) ||
+      (isActive !== undefined && typeof isActive !== "boolean") ||
+      (password !== undefined && (typeof password !== "string" || password.length < 8 || password.length > 256)) ||
+      (resetApiKey !== undefined && typeof resetApiKey !== "boolean")) {
+      return NextResponse.json({ success: false, error: "Invalid user changes" }, { status: 400 });
     }
 
-    // Safety: Enforce strict RBAC role hierarchy and prevent vertical privilege escalation
-    const validRoles = new Set(["SUPER_ADMIN", "ADMIN", "DEVELOPER", "VIEWER"]);
-    if (role !== undefined && !validRoles.has(role)) {
-      return NextResponse.json(
-        { success: false, error: "Invalid role specified" },
-        { status: 400 }
-      );
+    const target = await prisma.user.findUnique({ where: { id }, select: { role: true, permissions: true } });
+    if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+
+    const selfRotation = auth.user.id === id && resetApiKey === true && Object.keys(patch).length === 1;
+    const nextRole = role ?? target.role;
+    const nextPermissions = permissions === undefined ? target.permissions : permissions;
+    if (!selfRotation && (!canManageUser(auth.user, target) ||
+      !canManageUser(auth.user, { role: nextRole, permissions: nextPermissions }))) {
+      return NextResponse.json({ success: false, error: "You cannot manage this role or permissions" }, { status: 403 });
     }
 
-    if (
-      (targetUser.role === "SUPER_ADMIN" || role === "SUPER_ADMIN") &&
-      currentUser.role !== "SUPER_ADMIN"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Only Super Admins can modify or assign Super Admin accounts" },
-        { status: 403 }
-      );
-    }
-
-    if (targetUser.role === "ADMIN" && currentUser.role !== "SUPER_ADMIN" && id !== currentUser.id) {
-      return NextResponse.json(
-        { success: false, error: "Only Super Admins can modify other Admin accounts" },
-        { status: 403 }
-      );
-    }
-
-    if (id === currentUser.id && isActive === false) {
-      return NextResponse.json(
-        { success: false, error: "You cannot deactivate your own active account" },
-        { status: 400 }
-      );
-    }
-
-    if (permissions !== undefined && typeof permissions === "object" && currentUser.role !== "SUPER_ADMIN") {
-      for (const [permKey, granted] of Object.entries(permissions)) {
-        if (granted === true && !hasPermission(currentUser, permKey as any)) {
-          return NextResponse.json(
-            { success: false, error: `Access Denied: Cannot grant privilege '${permKey}' above your level` },
-            { status: 403 }
-          );
+    const passwordHash = password === undefined ? undefined : await hashPassword(password);
+    const apiKey = resetApiKey ? generateApiKey() : undefined;
+    return await prisma.$transaction(async (transaction) => {
+      const current = await transaction.user.findUnique({ where: { id } });
+      if (!current) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+      if (current.role !== target.role || current.permissions !== target.permissions) {
+        return NextResponse.json({ success: false, error: "The user changed. Reload and try again" }, { status: 409 });
+      }
+      if (current.role === "SUPER_ADMIN" && current.isActive && (nextRole !== "SUPER_ADMIN" || isActive === false)) {
+        const otherAdmins = await transaction.user.count({ where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } } });
+        if (!otherAdmins) {
+          return NextResponse.json({ success: false, error: "At least one active Super Admin is required" }, { status: 409 });
         }
       }
+
+      const user = await transaction.user.update({
+        where: { id },
+        data: {
+          name: name?.trim(),
+          role,
+          permissions: permissions === undefined ? undefined : permissions === null ? null : JSON.stringify(permissions),
+          isActive,
+          passwordHash,
+          apiKey,
+        },
+      });
+      if (passwordHash || isActive === false) await transaction.session.deleteMany({ where: { userId: id } });
+      await transaction.auditLog.create({
+        data: {
+          action: "USER_UPDATE",
+          target: user.email,
+          details: JSON.stringify({ actorId: auth.user.id, fields: Object.keys(patch) }),
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isActive: user.isActive,
+          apiKey,
+          permissions: getUserPermissions(user),
+          permissionOverrides: getPermissionOverrides(user.permissions),
+        },
+      });
+    });
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
     }
-
-    if (password !== undefined && password !== "" && (typeof password !== "string" || password.length < 6 || password.length > 128)) {
-      return NextResponse.json(
-        { success: false, error: "Password must be between 6 and 128 characters" },
-        { status: 400 }
-      );
-    }
-
-    const updateData: any = {};
-    if (name && typeof name === "string") updateData.name = name.trim();
-    if (role) updateData.role = role;
-    if (permissions !== undefined) updateData.permissions = JSON.stringify(permissions);
-    if (isActive !== undefined) updateData.isActive = !!isActive;
-    if (password) updateData.passwordHash = hashPassword(password);
-    if (resetApiKey) updateData.apiKey = generateApiKey();
-
-    const updated = await prisma.user.update({
-      where: { id },
-      data: updateData,
-    });
-
-    // Sanitized audit log (never log passwordHash or apiKey!)
-    const safeAuditDetails = {
-      updatedFields: Object.keys(updateData).filter((k) => k !== "passwordHash" && k !== "apiKey"),
-      ...(role ? { role } : {}),
-      ...(isActive !== undefined ? { isActive: !!isActive } : {}),
-      passwordReset: Boolean(password),
-      apiKeyRotated: Boolean(resetApiKey),
-    };
-
-    await prisma.auditLog.create({
-      data: {
-        action: "USER_UPDATE",
-        target: updated.email,
-        details: JSON.stringify(safeAuditDetails),
-      },
-    });
-
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: updated.id,
-        email: updated.email,
-        name: updated.name,
-        role: updated.role,
-        isActive: updated.isActive,
-        apiKey: updated.apiKey,
-        permissions: getUserPermissions(updated),
-      },
-    });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not update the user" }, { status: 500 });
   }
 }
 
-// DELETE /api/v1/users/[id] - Delete user
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: NextRequest, { params }: Context) {
   try {
-    const { user: currentUser } = await getCurrentUser(req);
-    if (!currentUser) {
-      return NextResponse.json(
-        { success: false, error: "Authentication required" },
-        { status: 401 }
-      );
-    }
-    if (!hasPermission(currentUser, "manage_users")) {
-      return NextResponse.json(
-        { success: false, error: "Access Denied: manage_users permission required" },
-        { status: 403 }
-      );
-    }
+    const auth = await requireUser(req, "manage_users");
+    if (auth.error) return auth.error;
 
     const { id } = await params;
-    if (id === currentUser.id) {
-      return NextResponse.json(
-        { success: false, error: "You cannot delete your own account" },
-        { status: 400 }
-      );
+    if (auth.user.id === id) {
+      return NextResponse.json({ success: false, error: "You cannot delete your own account" }, { status: 400 });
     }
 
-    const targetUser = await prisma.user.findUnique({ where: { id } });
-    if (!targetUser) {
-      return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
-    }
-
-    if (
-      (targetUser.role === "SUPER_ADMIN" || targetUser.role === "ADMIN") &&
-      currentUser.role !== "SUPER_ADMIN"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Only Super Admins can delete Super Admin or Admin accounts" },
-        { status: 403 }
-      );
-    }
-
-    // Safety: prevent deleting the last Super Admin
-    if (targetUser.role === "SUPER_ADMIN") {
-      const superAdminCount = await prisma.user.count({
-        where: { role: "SUPER_ADMIN" },
-      });
-      if (superAdminCount <= 1) {
-        return NextResponse.json(
-          { success: false, error: "Cannot delete the sole Super Admin of the platform" },
-          { status: 400 }
-        );
+    return await prisma.$transaction(async (transaction) => {
+      const target = await transaction.user.findUnique({ where: { id } });
+      if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+      if (!canManageUser(auth.user, target)) {
+        return NextResponse.json({ success: false, error: "You cannot manage this role or permissions" }, { status: 403 });
       }
-    }
-
-    await prisma.user.delete({ where: { id } });
-
-    await prisma.auditLog.create({
-      data: {
-        action: "USER_DELETE",
-        target: targetUser.email,
-      },
+      if (target.role === "SUPER_ADMIN" && target.isActive) {
+        const otherAdmins = await transaction.user.count({ where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } } });
+        if (!otherAdmins) {
+          return NextResponse.json({ success: false, error: "At least one active Super Admin is required" }, { status: 409 });
+        }
+      }
+      await transaction.user.delete({ where: { id } });
+      await transaction.auditLog.create({
+        data: { action: "USER_DELETE", target: target.email, details: JSON.stringify({ actorId: auth.user.id }) },
+      });
+      return NextResponse.json({ success: true, id });
     });
-
-    return NextResponse.json({ success: true, id });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Could not delete the user" }, { status: 500 });
   }
 }

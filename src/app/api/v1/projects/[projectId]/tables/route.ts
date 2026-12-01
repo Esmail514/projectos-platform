@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
+import { hasPermission, requireUser } from "@/lib/auth";
+import { CreateTableSqlError, parseCreateTableSql } from "@/lib/create-table-sql";
 
 // GET /api/v1/projects/[projectId]/tables
 export async function GET(
@@ -8,18 +10,8 @@ export async function GET(
   { params }: { params: Promise<{ projectId: string }> }
 ) {
   try {
-    const [{ user }, usersCount] = await Promise.all([
-      getCurrentUser(req),
-      prisma.user.count(),
-    ]);
-
-    if (usersCount > 0 && !user) {
-      return NextResponse.json(
-        { success: false, error: "Authentication required" },
-        { status: 401 }
-      );
-    }
-
+    const auth = await requireUser(req);
+    if (auth.error) return auth.error;
     const { projectId } = await params;
     const tables = await prisma.tableSchema.findMany({
       where: { projectId },
@@ -31,7 +23,7 @@ export async function GET(
     });
     return NextResponse.json({ success: true, tables });
   } catch {
-    return NextResponse.json({ success: false, error: "Failed to load tables" }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not load tables" }, { status: 500 });
   }
 }
 
@@ -41,154 +33,83 @@ export async function POST(
   { params }: { params: Promise<{ projectId: string }> }
 ) {
   try {
-    const { user } = await getCurrentUser(req);
-    const usersCount = await prisma.user.count();
-
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required to modify schema" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "manage_schema")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: manage_schema permission required" },
-          { status: 403 }
-        );
-      }
-    }
+    const auth = await requireUser(req, "manage_schema");
+    if (auth.error) return auth.error;
 
     const { projectId } = await params;
     const body = await req.json();
-    const { name, displayName, description, columns = [] } = body;
+    const fromSql = body != null && Object.hasOwn(body, "sql");
+    if (fromSql && !hasPermission(auth.user, "execute_sql")) {
+      return NextResponse.json({ success: false, error: "SQL editor permission required" }, { status: 403 });
+    }
+    const definition = fromSql ? parseCreateTableSql(body.sql) : body;
+    const { name, displayName, description, columns = [] } = definition ?? {};
+    const cleanTableName = typeof name === "string" ? name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_") : "";
 
-    if (!name) {
+    if (!/[a-z0-9]/.test(cleanTableName) || cleanTableName.length > 63 ||
+      ["tables", "sql"].includes(cleanTableName) || !Array.isArray(columns) || columns.length > 100 ||
+      (displayName != null && (typeof displayName !== "string" || displayName.length > 160)) ||
+      (description != null && (typeof description !== "string" || description.length > 2_000))) {
       return NextResponse.json(
-        { success: false, error: "Table name is required" },
+        { success: false, error: "A valid table name and column list are required" },
         { status: 400 }
       );
     }
 
-    const cleanTableName = name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+    const columnNames = new Set<string>();
+    const columnDefinitions: Prisma.ColumnSchemaCreateWithoutTableInput[] = [];
+    for (const column of columns) {
+      const { name, displayName, type = "string", isRequired = false, defaultValue } = column ?? {};
+      const cleanName = typeof name === "string" ? name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_") : "";
+      if (!/[a-z0-9]/.test(cleanName) || cleanName.length > 63 || cleanName === "id" || columnNames.has(cleanName) ||
+        !["string", "number", "boolean", "datetime", "json"].includes(type) || typeof isRequired !== "boolean" ||
+        (displayName != null && (typeof displayName !== "string" || displayName.length > 160))) {
+        return NextResponse.json({ success: false, error: "Column names must be valid and unique, with supported types" }, { status: 400 });
+      }
+      columnNames.add(cleanName);
+      columnDefinitions.push({
+        name: cleanName,
+        displayName: displayName?.trim() || name.trim(),
+        type,
+        isRequired,
+        defaultValue: defaultValue == null || defaultValue === "" ? null : String(defaultValue),
+      });
+    }
 
-    const table = await prisma.tableSchema.create({
-      data: {
-        projectId,
-        name: cleanTableName,
-        displayName: displayName || name,
-        description,
-        columns: {
-          create: columns.map((col: any) => ({
-            name: col.name.toLowerCase().replace(/[^a-z0-9_]/g, "_"),
-            displayName: col.displayName || col.name,
-            type: col.type || "string",
-            isRequired: !!col.isRequired,
-            isUnique: !!col.isUnique,
-            defaultValue: col.defaultValue ? String(col.defaultValue) : null,
-          })),
+    const table = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.tableSchema.create({
+        data: {
+          projectId,
+          name: cleanTableName,
+          displayName: displayName?.trim() || name.trim(),
+          description: description?.trim() || null,
+          columns: { create: columnDefinitions },
         },
-      },
-      include: { columns: true },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        projectId,
-        action: "TABLE_CREATE",
-        target: table.name,
-        details: user ? `Created by ${user.email}` : undefined,
-      },
+        include: { columns: true },
+      });
+      await transaction.auditLog.create({
+        data: {
+          projectId,
+          action: "TABLE_CREATE",
+          target: created.name,
+          details: `Created by ${auth.user.email}`,
+        },
+      });
+      return created;
     });
 
     return NextResponse.json({ success: true, table }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
-  }
-}
-
-// PUT /api/v1/projects/[projectId]/tables (update table schema & columns)
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> }
-) {
-  try {
-    const { user } = await getCurrentUser(req);
-    const usersCount = await prisma.user.count();
-
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required to modify schema" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "manage_schema")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: manage_schema permission required" },
-          { status: 403 }
-        );
-      }
+  } catch (error) {
+    if (error instanceof CreateTableSqlError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
-
-    const { projectId } = await params;
-    const body = await req.json();
-    const { id, name, displayName, description, columns = [] } = body;
-
-    const existingTable = id
-      ? await prisma.tableSchema.findUnique({ where: { id } })
-      : await prisma.tableSchema.findUnique({
-          where: { projectId_name: { projectId, name } },
-        });
-
-    if (!existingTable) {
-      return NextResponse.json(
-        { success: false, error: "Table not found" },
-        { status: 404 }
-      );
+    if (error instanceof SyntaxError) return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === "P2002") {
+        return NextResponse.json({ success: false, error: "This table name already exists in the project" }, { status: 409 });
+      }
+      if (error.code === "P2003") return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
     }
-
-    // Recreate columns with updated definition
-    await prisma.$transaction(async (tx) => {
-      await tx.columnSchema.deleteMany({
-        where: { tableId: existingTable.id },
-      });
-
-      await tx.tableSchema.update({
-        where: { id: existingTable.id },
-        data: {
-          displayName: displayName || existingTable.displayName,
-          description: description !== undefined ? description : existingTable.description,
-          columns: {
-            create: columns.map((col: any) => ({
-              name: col.name.toLowerCase().replace(/[^a-z0-9_]/g, "_"),
-              displayName: col.displayName || col.name,
-              type: col.type || "string",
-              isRequired: !!col.isRequired,
-              isUnique: !!col.isUnique,
-              defaultValue: col.defaultValue ? String(col.defaultValue) : null,
-            })),
-          },
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          projectId,
-          action: "TABLE_UPDATE",
-          target: existingTable.name,
-          details: user ? `Updated by ${user.email}` : undefined,
-        },
-      });
-    });
-
-    const updatedTable = await prisma.tableSchema.findUnique({
-      where: { id: existingTable.id },
-      include: { columns: true },
-    });
-
-    return NextResponse.json({ success: true, table: updatedTable });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not create table" }, { status: 500 });
   }
 }

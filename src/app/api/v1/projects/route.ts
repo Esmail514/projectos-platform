@@ -1,22 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 
-// GET /api/v1/projects - List all projects (requires authentication when users exist)
+// GET /api/v1/projects - List all projects
 export async function GET(req: NextRequest) {
   try {
-    const [{ user }, usersCount] = await Promise.all([
-      getCurrentUser(req),
-      prisma.user.count(),
-    ]);
-
-    if (usersCount > 0 && !user) {
-      return NextResponse.json(
-        { success: false, error: "Authentication required to list projects" },
-        { status: 401 }
-      );
-    }
-
+    const auth = await requireUser(req);
+    if (auth.error) return auth.error;
     const projects = await prisma.project.findMany({
       include: {
         tables: {
@@ -30,62 +21,55 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json({ success: true, projects });
   } catch {
-    return NextResponse.json({ success: false, error: "Failed to load projects" }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not load projects" }, { status: 500 });
   }
 }
 
 // POST /api/v1/projects - Create a new project (requires create_project permission)
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await getCurrentUser(req);
-    const usersCount = await prisma.user.count();
-
-    if (usersCount > 0) {
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Authentication required to create projects" },
-          { status: 401 }
-        );
-      }
-      if (!hasPermission(user, "create_project")) {
-        return NextResponse.json(
-          { success: false, error: "Access Denied: create_project permission required" },
-          { status: 403 }
-        );
-      }
-    }
+    const auth = await requireUser(req, "create_project");
+    if (auth.error) return auth.error;
 
     const body = await req.json();
-    const { name, slug, description, dbType = "postgresql" } = body;
+    const { name, slug, description, dbType = "postgresql" } = body ?? {};
+    const cleanSlug = typeof slug === "string" ? slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-") : "";
 
-    if (!name || !slug) {
+    if (typeof name !== "string" || !name.trim() || name.length > 160 || !/[a-z0-9]/.test(cleanSlug) || cleanSlug.length > 120 ||
+      (description != null && (typeof description !== "string" || description.length > 2000)) ||
+      !["postgresql", "sqlite", "mysql"].includes(dbType)) {
       return NextResponse.json(
-        { success: false, error: "Name and slug are required" },
+        { success: false, error: "A valid project name, slug, description, and database type are required" },
         { status: 400 }
       );
     }
 
-    const project = await prisma.project.create({
-      data: {
-        name,
-        slug: slug.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
-        description,
-        dbType,
-      },
-    });
-
-    // Create an audit log
-    await prisma.auditLog.create({
-      data: {
-        projectId: project.id,
-        action: "PROJECT_CREATE",
-        target: project.name,
-        details: user ? `Created by ${user.email} (${user.role})` : "Created anonymously",
-      },
+    const project = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.project.create({
+        data: {
+          name: name.trim(),
+          slug: cleanSlug,
+          description: description?.trim() || null,
+          dbType,
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          projectId: created.id,
+          action: "PROJECT_CREATE",
+          target: created.name,
+          details: `Created by ${auth.user.email} (${auth.user.role})`,
+        },
+      });
+      return created;
     });
 
     return NextResponse.json({ success: true, project }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch (error) {
+    if (error instanceof SyntaxError) return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return NextResponse.json({ success: false, error: "This project slug already exists" }, { status: 409 });
+    }
+    return NextResponse.json({ success: false, error: "Could not create project" }, { status: 500 });
   }
 }
