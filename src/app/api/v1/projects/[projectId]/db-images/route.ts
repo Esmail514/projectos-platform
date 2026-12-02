@@ -23,9 +23,9 @@ async function getProjectId(context: Context) {
 
 export async function GET(req: NextRequest, context: Context) {
   try {
-    const auth = await requireUser(req);
-    if (auth.error) return auth.error;
     const projectId = await getProjectId(context);
+    const auth = await requireUser(req, undefined, { projectId });
+    if (auth.error) return auth.error;
     if (!projectId) return NextResponse.json({ error: "Project not found." }, { status: 404 });
     const imageId = req.nextUrl.searchParams.get("id");
     if (imageId !== null) {
@@ -46,9 +46,9 @@ export async function GET(req: NextRequest, context: Context) {
 export async function POST(req: NextRequest, context: Context) {
   return trackProjectResponse(req, async () => {
     try {
-      const auth = await requireUser(req, "write_records");
-      if (auth.error) return auth.error;
       const projectId = await getProjectId(context);
+      const auth = await requireUser(req, "write_records", { projectId });
+      if (auth.error) return auth.error;
       if (!projectId) return NextResponse.json({ error: "Project not found." }, { status: 404 });
       const length = Number(req.headers.get("content-length"));
       if (!Number.isSafeInteger(length) || length <= 0 || length > maxImageBytes + 16_384) {

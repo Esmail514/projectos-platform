@@ -4,12 +4,12 @@ import { prisma } from "@/lib/db";
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireUser(req, "view_monitoring");
-    if (auth.error) return auth.error;
     const projectId = req.nextUrl.searchParams.get("projectId");
     if (!projectId || !/^[a-z0-9-]{1,100}$/i.test(projectId)) {
       return NextResponse.json({ error: "Invalid project identifier" }, { status: 400 });
     }
+    const auth = await requireUser(req, "view_monitoring", { projectId });
+    if (auth.error) return auth.error;
     const period = {
       path: { startsWith: "/api/v1/projects/" + projectId + "/" },
       createdAt: { gte: new Date(Date.now() - 86_400_000) },

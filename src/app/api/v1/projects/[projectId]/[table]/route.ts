@@ -23,10 +23,10 @@ async function respond(req: NextRequest, run: () => Promise<NextResponse>) {
 
 export async function GET(req: NextRequest, { params }: Context) {
   return respond(req, async () => {
-    const auth = await requireUser(req);
+    const { projectId, table } = await params;
+    const auth = await requireUser(req, undefined, { projectId });
     if (auth.error) return auth.error;
 
-    const { projectId, table } = await params;
     const { searchParams } = req.nextUrl;
     const limit = Number(searchParams.get("limit") ?? 50);
     const offset = Number(searchParams.get("offset") ?? 0);
@@ -41,10 +41,10 @@ export async function GET(req: NextRequest, { params }: Context) {
 
 export async function POST(req: NextRequest, { params }: Context) {
   return respond(req, async () => {
-    const auth = await requireUser(req, "write_records");
+    const { projectId, table } = await params;
+    const auth = await requireUser(req, "write_records", { projectId });
     if (auth.error) return auth.error;
 
-    const { projectId, table } = await params;
     const payload = await req.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       throw new AutoApiError("Record must be a JSON object", 400);
@@ -57,10 +57,10 @@ export async function POST(req: NextRequest, { params }: Context) {
 
 export async function DELETE(req: NextRequest, { params }: Context) {
   return respond(req, async () => {
-    const auth = await requireUser(req, "delete_records");
+    const { projectId, table } = await params;
+    const auth = await requireUser(req, "delete_records", { projectId });
     if (auth.error) return auth.error;
 
-    const { projectId, table } = await params;
     const recordId = req.nextUrl.searchParams.get("id");
     if (!recordId) throw new AutoApiError("Record ID is required for deletion", 400);
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { createProjectApiKeyMaterial, requireUser } from "@/lib/auth";
 
 // GET /api/v1/projects - List all projects
 export async function GET(req: NextRequest) {
@@ -44,6 +44,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const publishable = createProjectApiKeyMaterial("publishable");
+    const secret = createProjectApiKeyMaterial("secret");
     const project = await prisma.$transaction(async (transaction) => {
       const created = await transaction.project.create({
         data: {
@@ -51,6 +53,26 @@ export async function POST(req: NextRequest) {
           slug: cleanSlug,
           description: description?.trim() || null,
           dbType,
+          apiKeys: {
+            create: [
+              {
+                name: "Default Publishable Key",
+                keyType: "publishable",
+                keyHash: publishable.keyHash,
+                keyPrefix: publishable.keyPrefix,
+                keyPreview: publishable.keyPreview,
+                publicKey: publishable.publicKey,
+              },
+              {
+                name: "Default Secret Key",
+                keyType: "secret",
+                keyHash: secret.keyHash,
+                keyPrefix: secret.keyPrefix,
+                keyPreview: secret.keyPreview,
+                publicKey: null,
+              },
+            ],
+          },
         },
       });
       await transaction.auditLog.create({
@@ -64,7 +86,11 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
-    return NextResponse.json({ success: true, project }, { status: 201 });
+    return NextResponse.json({
+      success: true,
+      project,
+      issuedKeys: { publishable: publishable.rawKey, secret: secret.rawKey },
+    }, { status: 201 });
   } catch (error) {
     if (error instanceof SyntaxError) return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

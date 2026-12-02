@@ -10,7 +10,7 @@ interface Props {
   onSuccess: (user: User) => void;
 }
 
-const inputClass = "mt-1 block min-h-11 w-full rounded-lg border border-cyber-border bg-cyber-card px-3 py-2 text-base text-white";
+const inputClass = "mt-1.5 block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2 text-base text-white sm:text-sm";
 
 export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
   const t = translations[lang];
@@ -79,7 +79,7 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
               : (isArabic ? "تعذّر إكمال الطلب. تحقق من البيانات وحاول مرة أخرى." : "Could not complete the request. Check the details and try again.")}
           </p>
         )}
-        <button type="submit" disabled={loading} className="min-h-11 w-full rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60">
+        <button type="submit" disabled={loading} className="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60">
           {loading ? (isArabic ? "جاري المعالجة…" : "Submitting…") : isLogin ? t.signIn : t.signUp}
         </button>
       </form>

@@ -4,12 +4,12 @@ import { getSystemVitals, getTelemetryStats } from "@/lib/monitoring-service";
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireUser(req, "view_monitoring");
-    if (auth.error) return auth.error;
     const projectId = req.nextUrl.searchParams.get("projectId");
     if (projectId !== null && !/^[a-z0-9-]{1,100}$/i.test(projectId)) {
       return NextResponse.json({ success: false, error: "Invalid project identifier" }, { status: 400 });
     }
+    const auth = await requireUser(req, "view_monitoring", projectId ? { projectId } : undefined);
+    if (auth.error) return auth.error;
     const vitals = getSystemVitals();
     const stats = await getTelemetryStats(projectId ?? undefined);
 

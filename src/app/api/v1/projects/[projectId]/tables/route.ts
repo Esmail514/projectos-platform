@@ -10,9 +10,9 @@ export async function GET(
   { params }: { params: Promise<{ projectId: string }> }
 ) {
   try {
-    const auth = await requireUser(req);
-    if (auth.error) return auth.error;
     const { projectId } = await params;
+    const auth = await requireUser(req, undefined, { projectId });
+    if (auth.error) return auth.error;
     const tables = await prisma.tableSchema.findMany({
       where: { projectId },
       include: {
@@ -33,10 +33,10 @@ export async function POST(
   { params }: { params: Promise<{ projectId: string }> }
 ) {
   try {
-    const auth = await requireUser(req, "manage_schema");
+    const { projectId } = await params;
+    const auth = await requireUser(req, "manage_schema", { projectId });
     if (auth.error) return auth.error;
 
-    const { projectId } = await params;
     const body = await req.json();
     const fromSql = body != null && Object.hasOwn(body, "sql");
     if (fromSql && !hasPermission(auth.user, "execute_sql")) {

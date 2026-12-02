@@ -1,0 +1,437 @@
+"use client";
+
+import {
+  Activity,
+  Check,
+  Copy,
+  Cpu,
+  Database,
+  FolderClosed,
+  GitBranch,
+  KeyRound,
+  Layers,
+  Network,
+  Server,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { type Language } from "@/lib/i18n";
+import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
+import type { Project, ProjectApiKeyItem, SystemVitals, TelemetryStats } from "@/types";
+
+interface Props {
+  lang: Language;
+  project: Project;
+  onOpenConnect: () => void;
+}
+
+interface VitalsResponse {
+  success: boolean;
+  vitals: SystemVitals;
+  stats: TelemetryStats;
+}
+
+interface FailuresResponse {
+  success: boolean;
+  total: number;
+  failureCount: number;
+}
+
+function TelemetrySparkline({ active, hasErrors }: { active: boolean; hasErrors: boolean }) {
+  const stroke = !active ? "#3F3F46" : hasErrors ? "#F59E0B" : "#3ECF8E";
+  return (
+    <svg viewBox="0 0 240 44" className="h-11 w-full overflow-visible" aria-hidden="true">
+      <line x1="0" y1="36" x2="240" y2="36" stroke="#27272A" strokeDasharray="3 3" strokeWidth="1" />
+      {active ? (
+        <>
+          <path
+            d="M0,36 C30,36 45,28 70,29 C95,30 110,16 140,18 C165,20 185,10 215,12 L240,14 L240,42 L0,42 Z"
+            fill={hasErrors ? "rgba(245, 158, 11, 0.12)" : "rgba(62, 207, 142, 0.12)"}
+          />
+          <path
+            d="M0,36 C30,36 45,28 70,29 C95,30 110,16 140,18 C165,20 185,10 215,12 L240,14"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+        </>
+      ) : (
+        <line x1="0" y1="36" x2="240" y2="36" stroke="#3F3F46" strokeWidth="1.5" />
+      )}
+    </svg>
+  );
+}
+
+export function ProjectOverview({ lang, project }: Props) {
+  const ar = lang === "ar";
+  const [copied, setCopied] = useState(false);
+  const [diagramTab, setDiagramTab] = useState<"diagram" | "details">("diagram");
+  const [timeframe, setTimeframe] = useState<"5m" | "24h">("5m");
+  const [keysCount, setKeysCount] = useState<number | null>(null);
+  const [imagesCount, setImagesCount] = useState<number | null>(null);
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [origin, setOrigin] = useState("");
+
+  const vitalsUrl = `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`;
+  const { data: vitalsData } = useMonitoringPoll<VitalsResponse>(vitalsUrl, 5_000);
+  const { data: failuresData } = useMonitoringPoll<FailuresResponse>(
+    `/api/v1/monitoring/failures?projectId=${encodeURIComponent(project.id)}`,
+    10_000
+  );
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    const controller = new AbortController();
+    Promise.allSettled([
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/db-images`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+    ]).then(([keysRes, imagesRes, emailRes]) => {
+      if (controller.signal.aborted) return;
+      if (keysRes.status === "fulfilled" && keysRes.value?.keys) {
+        setKeysCount((keysRes.value.keys as ProjectApiKeyItem[]).length);
+      }
+      if (imagesRes.status === "fulfilled" && Array.isArray(imagesRes.value?.images)) {
+        setImagesCount(imagesRes.value.images.length);
+      }
+      if (emailRes.status === "fulfilled" && typeof emailRes.value?.configured === "boolean") {
+        setSmtpConfigured(emailRes.value.configured);
+      }
+    });
+    return () => controller.abort();
+  }, [project.id]);
+
+  const baseApiPath = `/api/v1/projects/${project.id}`;
+  const fullBaseUrl = origin ? `${origin}${baseApiPath}` : baseApiPath;
+
+  const copyBaseUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(fullBaseUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard optional
+    }
+  };
+
+  const tablesCount = project.tables?.length ?? 0;
+  const totalRecords = (project.tables ?? []).reduce(
+    (sum, table) => sum + ((table as { _count?: { records?: number } })._count?.records ?? 0),
+    0
+  );
+  const vitals = vitalsData?.vitals;
+  const stats = vitalsData?.stats;
+
+  const totalRequests = timeframe === "5m" ? (stats?.totalRequests ?? 0) : (failuresData?.total ?? 0);
+  const failureRequests = timeframe === "5m"
+    ? (stats?.status4xx ?? 0) + (stats?.status5xx ?? 0)
+    : (failuresData?.failureCount ?? 0);
+  const successRate = totalRequests > 0
+    ? Math.max(0, Math.round(((totalRequests - failureRequests) / totalRequests) * 1000) / 10)
+    : 0;
+
+  const tiles = [
+    {
+      label: ar ? "الحالة" : "STATUS",
+      value: project.status === "active" ? (ar ? "سليم" : "Healthy") : project.status,
+      icon: Activity,
+      iconClass: "border-emerald-500/25 bg-emerald-500/10 text-emerald-400",
+    },
+    {
+      label: ar ? "محرك البيانات" : "COMPUTE SIZE",
+      value: project.dbType.toUpperCase(),
+      badge: ar ? "معزول" : "ISOLATED",
+      icon: Cpu,
+      iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
+    },
+    {
+      label: ar ? "الجداول" : "TABLES",
+      value: ar ? `${tablesCount} جدول · ${totalRecords} سجل` : `${tablesCount} tables · ${totalRecords} rows`,
+      icon: Database,
+      iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
+      href: "#tables",
+    },
+    {
+      label: ar ? "مفاتيح API" : "API KEYS",
+      value: keysCount === null ? "…" : keysCount > 0 ? (ar ? `${keysCount} مفاتيح نشطة` : `${keysCount} active keys`) : (ar ? "غير مُنشأة" : "Not generated"),
+      icon: KeyRound,
+      iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
+      href: "#settings",
+    },
+    {
+      label: ar ? "التخزين" : "STORAGE",
+      value: imagesCount === null ? "…" : ar ? `${imagesCount} ملفات` : `${imagesCount} stored files`,
+      icon: FolderClosed,
+      iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
+      href: "#storage",
+    },
+    {
+      label: ar ? "المعرّف" : "RECENT SLUG",
+      value: project.slug,
+      icon: GitBranch,
+      iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
+      mono: true,
+    },
+  ];
+
+  const serviceCards = [
+    {
+      name: ar ? "قاعدة البيانات" : "POSTGRES",
+      href: "#database",
+      active: tablesCount > 0,
+      hasErrors: false,
+      stats: [
+        { label: ar ? "الجداول" : "TABLES", value: tablesCount, dot: "bg-emerald-400" },
+        { label: ar ? "السجلات" : "ROWS", value: totalRecords, dot: "bg-zinc-500" },
+      ],
+    },
+    {
+      name: ar ? "واجهات REST" : "EDGE FUNCTIONS",
+      href: "#functions",
+      active: (stats?.totalRequests ?? 0) > 0,
+      hasErrors: ((stats?.status4xx ?? 0) + (stats?.status5xx ?? 0)) > 0,
+      stats: [
+        { label: ar ? "ناجحة" : "WARNINGS", value: stats?.status4xx ?? 0, dot: "bg-amber-400" },
+        { label: ar ? "أخطاء" : "ERRORS", value: stats?.status5xx ?? 0, dot: "bg-rose-400" },
+      ],
+    },
+    {
+      name: ar ? "المصادقة" : "AUTH",
+      href: "#authentication",
+      active: (keysCount ?? 0) > 0,
+      hasErrors: false,
+      stats: [
+        { label: ar ? "مفاتيح" : "KEYS", value: keysCount ?? 0, dot: "bg-amber-400" },
+        { label: ar ? "حالة" : "ERRORS", value: 0, dot: "bg-rose-400" },
+      ],
+    },
+    {
+      name: ar ? "التخزين" : "STORAGE",
+      href: "#storage",
+      active: (imagesCount ?? 0) > 0 || smtpConfigured === true,
+      hasErrors: false,
+      stats: [
+        { label: ar ? "ملفات" : "FILES", value: imagesCount ?? 0, dot: "bg-amber-400" },
+        { label: "SMTP", value: smtpConfigured ? 1 : 0, dot: smtpConfigured ? "bg-emerald-400" : "bg-rose-400" },
+      ],
+    },
+  ];
+
+  return (
+    <section className="mx-auto max-w-6xl space-y-8 py-2">
+      {/* Top 2-column Studio Hero (Supabase style) */}
+      <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+        <div className="min-w-0 space-y-8">
+          <div className="space-y-3">
+            <h1 className="text-balance break-words text-3xl font-semibold tracking-tight text-white" dir="auto">
+              {project.name}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <span dir="ltr" className="truncate font-mono text-xs text-zinc-400">
+                {fullBaseUrl}
+              </span>
+              <button
+                type="button"
+                onClick={copyBaseUrl}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#1C1C1C] px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
+              >
+                {copied ? <Check className="size-3 text-emerald-400" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                <span>{copied ? (ar ? "تم النسخ" : "Copied") : (ar ? "نسخ" : "Copy")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+            {tiles.map(({ label, value, badge, icon: Icon, iconClass, href, mono }) => {
+              const inner = (
+                <div className="flex items-center gap-3.5">
+                  <span className={`grid size-10 shrink-0 place-items-center rounded-lg border ${iconClass}`}>
+                    <Icon className="size-[18px]" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">{label}</p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                      {badge ? (
+                        <span className="rounded border border-white/[0.1] bg-[#1C1C1C] px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-200">
+                          {value}
+                        </span>
+                      ) : (
+                        <span className={`truncate text-sm font-medium text-zinc-100 ${mono ? "font-mono text-xs text-zinc-300" : ""}`}>
+                          {value}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+              return href ? (
+                <a key={label} href={href} className="block rounded-lg p-1 transition-colors hover:bg-white/[0.03]">
+                  {inner}
+                </a>
+              ) : (
+                <div key={label} className="p-1">
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right: Dotted Architecture Diagram Canvas (Supabase style) */}
+        <div className="bg-studio-dots relative flex min-h-[19rem] flex-col rounded-xl border border-white/[0.08] p-4">
+          <div className="flex justify-end">
+            <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#181818] p-0.5">
+              <button
+                type="button"
+                onClick={() => setDiagramTab("diagram")}
+                aria-label={ar ? "عرض البنية" : "Architecture view"}
+                className={`grid size-7 place-items-center rounded-md transition-colors ${
+                  diagramTab === "diagram" ? "bg-[#262626] text-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Network className="size-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiagramTab("details")}
+                aria-label={ar ? "عرض الموارد" : "Resources view"}
+                className={`grid size-7 place-items-center rounded-md transition-colors ${
+                  diagramTab === "details" ? "bg-[#262626] text-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Layers className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="my-auto flex items-center justify-center py-4">
+            {diagramTab === "diagram" ? (
+              <a
+                href="#database"
+                className="w-full max-w-[19rem] rounded-xl border border-white/[0.1] bg-[#181818] p-4 shadow-2xl transition-colors duration-150 hover:border-emerald-400/40"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                    <Database className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-white">{ar ? "قاعدة البيانات الأساسية" : "Primary Database"}</p>
+                    <p className="mt-0.5 truncate text-xs text-zinc-400">
+                      {ar ? "SQLite معزول لكل مشروع" : "Isolated Per-Project SQLite"}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-zinc-500" dir="ltr">
+                      {project.dbType} · {project.slug}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] tabular-nums text-zinc-400" dir="ltr">
+                  <span>CPU {vitals?.cpuUsage != null ? `${vitals.cpuUsage}%` : "—"}</span>
+                  <span>·</span>
+                  <span>RAM {vitals ? `${vitals.memoryUsagePercent}%` : "—"}</span>
+                  <span>·</span>
+                  <span>{tablesCount} tbls</span>
+                  <span>·</span>
+                  <span>{stats?.avgLatencyMs ?? 0}ms</span>
+                </div>
+              </a>
+            ) : (
+              <div className="w-full max-w-sm space-y-2.5 rounded-xl border border-white/[0.1] bg-[#181818] p-4 text-xs shadow-2xl">
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span className="flex items-center gap-2">
+                    <Server className="size-3.5 text-emerald-400" aria-hidden="true" />
+                    {ar ? "ذاكرة الخادم" : "Host RAM"}
+                  </span>
+                  <span className="font-mono tabular-nums text-white">
+                    {vitals ? `${vitals.usedMemoryMb} / ${vitals.totalMemoryMb} MB` : "—"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span>{ar ? "أنوية المعالج" : "CPU Cores"}</span>
+                  <span className="font-mono tabular-nums text-white">{vitals ? `${vitals.cpuCores} (${vitals.arch})` : "—"}</span>
+                </div>
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span>{ar ? "بيئة التشغيل" : "Runtime"}</span>
+                  <span className="font-mono text-white">{vitals?.nodeVersion ?? "—"}</span>
+                </div>
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span>{ar ? "حدود SQL" : "SQL Sandbox"}</span>
+                  <span className="font-mono text-emerald-400">6s · 100 rows · 64MB</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Statistics Strip (Supabase style) */}
+      <div className="space-y-4 border-t border-white/[0.08] pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-baseline gap-6">
+            <div className="flex items-baseline gap-2">
+              <span className="text-lg font-semibold tabular-nums text-white">{totalRequests}</span>
+              <span className="text-sm text-zinc-400">{ar ? "إجمالي الطلبات" : "Total Requests"}</span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-lg font-semibold tabular-nums text-white">{successRate.toFixed(1)}%</span>
+              <span className="text-sm text-zinc-400">{ar ? "نسبة النجاح" : "Success Rate"}</span>
+            </div>
+          </div>
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#181818] p-0.5 text-xs">
+            {(["5m", "24h"] as const).map((period) => (
+              <button
+                key={period}
+                type="button"
+                onClick={() => setTimeframe(period)}
+                className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  timeframe === period ? "bg-[#262626] text-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {period === "5m" ? (ar ? "آخر 5 دقائق" : "Last 5 minutes") : (ar ? "آخر 24 ساعة" : "Last 24 hours")}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {serviceCards.map((card) => (
+            <a
+              key={card.name}
+              href={card.href}
+              className="group flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#171717] p-4 transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"
+            >
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-200">{card.name}</h2>
+                  <div className="flex items-center gap-3 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                    {card.stats.map((stat) => (
+                      <span key={stat.label} className="inline-flex items-center gap-1">
+                        <span className={`size-1.5 rounded-full ${stat.dot}`} aria-hidden="true" />
+                        {stat.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-6">
+                  {card.stats.map((stat) => (
+                    <span key={stat.label} className="text-xl font-semibold tabular-nums text-white">
+                      {stat.value}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-4">
+                <TelemetrySparkline active={card.active} hasErrors={card.hasErrors} />
+              </div>
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}

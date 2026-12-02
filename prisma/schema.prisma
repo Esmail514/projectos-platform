@@ -46,6 +46,26 @@ model Project {
   tables      TableSchema[]
   auditLogs   AuditLog[]
   sqlPages    ProjectSqlPage[]
+  apiKeys     ProjectApiKey[]
+}
+
+model ProjectApiKey {
+  id         String    @id @default(uuid())
+  projectId  String
+  name       String
+  keyType    String    // "publishable" | "secret"
+  keyHash    String    @unique
+  keyPrefix  String
+  keyPreview String
+  publicKey  String?
+  isActive   Boolean   @default(true)
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, keyType])
 }
 
 model ProjectSqlPage {

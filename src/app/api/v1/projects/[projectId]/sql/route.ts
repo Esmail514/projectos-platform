@@ -10,7 +10,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ projec
 
 async function runSql(req: NextRequest, context: { params: Promise<{ projectId: string }> }) {
   try {
-    const auth = await requireUser(req, "execute_sql");
+    const { projectId } = await context.params;
+    const auth = await requireUser(req, "execute_sql", { projectId });
     if (auth.error) return auth.error;
 
     const body = await req.clone().json();
@@ -36,7 +37,6 @@ async function runSql(req: NextRequest, context: { params: Promise<{ projectId: 
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset)) {
       return NextResponse.json({ success: false, error: "Use LIMIT 1 to 100 and a nonnegative OFFSET" }, { status: 400 });
     }
-    const { projectId } = await context.params;
     const result = await executeAutoAPI(projectId, table.toLowerCase(), "LIST", { queryOptions: { limit, offset } });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {

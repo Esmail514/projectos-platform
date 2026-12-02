@@ -93,6 +93,55 @@ export function generateApiKey(): string {
   return `pos_${crypto.randomBytes(24).toString("hex")}`;
 }
 
+export type ProjectApiKeyType = "publishable" | "secret";
+
+export function hashProjectApiKey(rawKey: string): string {
+  return crypto.createHash("sha256").update(rawKey).digest("hex");
+}
+
+export function createProjectApiKeyMaterial(keyType: ProjectApiKeyType) {
+  const keyPrefix = keyType === "publishable" ? "pos_pk_" : "pos_sk_";
+  const rawKey = `${keyPrefix}${crypto.randomBytes(24).toString("hex")}`;
+  return {
+    rawKey,
+    keyHash: hashProjectApiKey(rawKey),
+    keyPrefix,
+    keyPreview: `${rawKey.slice(0, 12)}••••${rawKey.slice(-4)}`,
+    publicKey: keyType === "publishable" ? rawKey : null,
+  };
+}
+
+function isProjectApiKeyToken(token: string) {
+  return token.startsWith("pos_pk_") || token.startsWith("pos_sk_");
+}
+
+function getProjectKeyPermissions(keyType: string): Record<Permission, boolean> {
+  if (keyType === "secret") {
+    return {
+      manage_users: false,
+      create_project: false,
+      delete_project: false,
+      manage_schema: true,
+      write_records: true,
+      delete_records: true,
+      execute_sql: true,
+      manage_alerts: false,
+      view_monitoring: true,
+    };
+  }
+  return {
+    manage_users: false,
+    create_project: false,
+    delete_project: false,
+    manage_schema: false,
+    write_records: false,
+    delete_records: false,
+    execute_sql: false,
+    manage_alerts: false,
+    view_monitoring: false,
+  };
+}
+
 // Session Creation
 export async function createSession(userId: string) {
   const token = crypto.randomBytes(32).toString("hex");
@@ -163,15 +212,55 @@ export function getBearerToken(req: NextRequest) {
   return req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
 }
 
-// Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key)
-export async function getCurrentUser(req: NextRequest): Promise<{
+async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise<{
+  user: User | null;
+  permissions: Record<Permission, boolean>;
+}> {
+  if (!projectId) {
+    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+  }
+  const record = await prisma.projectApiKey.findUnique({
+    where: { keyHash: hashProjectApiKey(rawKey) },
+    include: { project: { select: { id: true, status: true } } },
+  });
+  if (!record || !record.isActive || record.projectId !== projectId || record.project.status !== "active") {
+    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+  }
+  void prisma.projectApiKey
+    .update({ where: { id: record.id }, data: { lastUsedAt: new Date() } })
+    .catch(() => {});
+
+  const permissions = getProjectKeyPermissions(record.keyType);
+  return {
+    user: {
+      id: `project-key:${record.id}`,
+      email: `${record.keyType}@project.local`,
+      name: record.name,
+      role: record.keyType === "secret" ? "DEVELOPER" : "VIEWER",
+      isActive: true,
+      permissions,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    },
+    permissions,
+  };
+}
+
+// Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key / apikey)
+export async function getCurrentUser(
+  req: NextRequest,
+  options?: { projectId?: string }
+): Promise<{
   user: User | null;
   permissions: Record<Permission, boolean>;
 }> {
   try {
-    // 1. Check API Key header
-    const apiKey = req.headers.get("x-api-key");
+    // 1. Check API Key header (x-api-key or apikey)
+    const apiKey = req.headers.get("x-api-key") ?? req.headers.get("apikey");
     if (apiKey) {
+      if (isProjectApiKeyToken(apiKey)) {
+        return await resolveProjectApiKey(apiKey, options?.projectId);
+      }
       const user = await prisma.user.findUnique({
         where: { apiKey, isActive: true },
       });
@@ -181,9 +270,15 @@ export async function getCurrentUser(req: NextRequest): Promise<{
           permissions: getUserPermissions(user),
         };
       }
+      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
     }
 
-    const token = getBearerToken(req) ?? req.cookies.get("projectos_session")?.value;
+    const bearerToken = getBearerToken(req);
+    if (bearerToken && isProjectApiKeyToken(bearerToken)) {
+      return await resolveProjectApiKey(bearerToken, options?.projectId);
+    }
+
+    const token = bearerToken ?? req.cookies.get("projectos_session")?.value;
 
     if (!token) {
       return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
@@ -207,8 +302,8 @@ export async function getCurrentUser(req: NextRequest): Promise<{
   }
 }
 
-export async function requireUser(req: NextRequest, permission?: Permission) {
-  const { user } = await getCurrentUser(req);
+export async function requireUser(req: NextRequest, permission?: Permission, options?: { projectId?: string }) {
+  const { user } = await getCurrentUser(req, options);
   if (!user) {
     return { error: NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 }) };
   }

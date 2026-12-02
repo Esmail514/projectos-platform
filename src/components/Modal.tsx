@@ -35,7 +35,8 @@ export function Modal({ title, description, closeLabel, onClose, className = "ma
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
-      className={`m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-cyber-border bg-cyber-dark p-4 text-slate-100 shadow-2xl backdrop:bg-black/70 sm:p-6 ${className}`}
+      onClick={(event) => { if (event.target === dialogRef.current) onClose(); }}
+      className={`m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-cyber-border bg-cyber-dark p-5 text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm sm:p-6 ${className}`}
     >
       <div className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0 break-words pt-2">
