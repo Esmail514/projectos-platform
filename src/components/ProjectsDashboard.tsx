@@ -1,25 +1,40 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Database, FolderGit2, Plus, Search } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { ChevronLeft, ChevronRight, Compass, Flame, FolderGit2, Search, Shield, Star } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { type Language, translations } from "@/lib/i18n";
-import type { Project } from "@/types";
+import type { Project, User } from "@/types";
 
 interface Props {
   lang: Language;
   projects: Project[];
-  onSelectProject: (project: Project) => void;
+  currentUser?: User | null;
+  onSelectProject: (project: Project, issuedKeys?: { publishable?: string; secret?: string }) => void;
   onRefresh: () => void;
   projectsLoading: boolean;
   projectsError?: string | null;
   canCreateProject: boolean;
+  onOpenPlatformTab?: (tab: "usersControl" | "logs" | "settings") => void;
 }
 
 const copy = {
   ar: {
-    overview: "تصفّح مشاريعك وافتح جداول كل مشروع وبياناته.",
-    search: "البحث في المشاريع",
+    hello: "مرحباً،",
+    welcomeBack: "مرحباً بعودتك إلى ProjectOS!",
+    getStarted: "ابدأ الآن",
+    createCardTitle: "إنشاء مشروع ProjectOS جديد",
+    createCardSubtitle: "أنشئ قاعدة بيانات معزولة وواجهات REST ومفاتيح API وتخزين ملفات.",
+    noCreateHint: "صلاحية عرض المشاريع فقط. اختر مشروعاً من القائمة لفتحه.",
+    quickStart: "إجراءات وقوالب سريعة",
+    templateEcommerceTitle: "بدء سريع: مشروع متجر إلكتروني",
+    templateEcommerceDesc: "ابدأ بمشروع جاهز بقاعدة SQLite معزولة وواجهات REST ومفاتيح API.",
+    platformAdminTitle: "إدارة المستخدمين والصلاحيات والسجلات",
+    platformAdminDesc: "تحكم في الحسابات والأدوار ومفاتيح الفريق وسجلات النشاط والتنبيهات.",
+    search: "البحث في جميع المشاريع…",
+    filterAll: "المشاريع",
+    filterActive: "النشطة",
+    filterPaused: "المتوقفة",
     noMatches: "لا توجد مشاريع تطابق البحث.",
     noProjects: "لا توجد مشاريع حتى الآن.",
     loading: "جارٍ تحميل المشاريع…",
@@ -28,15 +43,31 @@ const copy = {
     createError: "تعذّر إنشاء المشروع.",
     duplicateSlug: "هذا المعرّف مستخدم في مشروع آخر.",
     engine: "محرك قاعدة البيانات المطلوب",
-    engineHelp: "يُسجَّل الاختيار في بيانات المشروع. تبقى الجداول الحالية مخزّنة في قاعدة ProjectOS.",
-    slugHelp: "استخدم أحرفًا إنجليزية صغيرة أو أرقامًا تفصل بينها شرطات عند الحاجة.",
+    engineHelp: "يُسجَّل الاختيار في الكتالوج، ويحصل المشروع تلقائياً على قاعدة SQLite معزولة ومفاتيح API.",
+    slugHelp: "استخدم أحرفاً إنجليزية صغيرة أو أرقاماً تفصل بينها شرطات عند الحاجة.",
     close: "إغلاق",
-    archived: "مؤرشف",
-    statusUnknown: "غير محدد",
+    starAdd: "تثبيت المشروع في المفضلة",
+    starRemove: "إزالة من المفضلة",
+    previousPage: "الصفحة السابقة",
+    nextPage: "الصفحة التالية",
+    of: "من",
   },
   en: {
-    overview: "Browse your projects and open their tables and records.",
-    search: "Search projects",
+    hello: "Hello,",
+    welcomeBack: "Welcome back to ProjectOS!",
+    getStarted: "Get started",
+    createCardTitle: "Create a new ProjectOS project",
+    createCardSubtitle: "Provision an isolated database, REST APIs, and project API keys.",
+    noCreateHint: "Read-only catalog access. Select any project from the list to inspect it.",
+    quickStart: "Try a template or manage workspace",
+    templateEcommerceTitle: "Start an E-Commerce API workspace",
+    templateEcommerceDesc: "Launch a project pre-configured with isolated SQLite, REST endpoints, and API keys.",
+    platformAdminTitle: "Manage users, permissions & activity logs",
+    platformAdminDesc: "Configure roles, team API keys, platform logs, and Telegram/Discord alerts.",
+    search: "Search all projects…",
+    filterAll: "Projects",
+    filterActive: "Active",
+    filterPaused: "Paused",
     noMatches: "No projects match your search.",
     noProjects: "No projects yet.",
     loading: "Loading projects…",
@@ -44,12 +75,15 @@ const copy = {
     saving: "Creating project…",
     createError: "Could not create the project.",
     duplicateSlug: "This identifier is already in use.",
-    engine: "Requested database engine",
-    engineHelp: "This choice is saved in the project catalog. Current tables are stored in the ProjectOS database.",
+    engine: "Database engine",
+    engineHelp: "Saved in the catalog; every project also includes an isolated SQLite database and API keys.",
     slugHelp: "Use lowercase English letters or digits, with hyphens between words.",
     close: "Close",
-    archived: "Archived",
-    statusUnknown: "Unknown",
+    starAdd: "Star project",
+    starRemove: "Unstar project",
+    previousPage: "Previous page",
+    nextPage: "Next page",
+    of: "of",
   },
 };
 
@@ -59,7 +93,9 @@ const engines = [
   { value: "sqlite", label: "SQLite" },
 ];
 
-const controlClass = "mt-1 w-full rounded-xl border border-cyber-border bg-cyber-card px-3.5 py-2.5 text-base text-white sm:text-sm";
+const PAGE_SIZE = 5;
+const FAVORITES_STORAGE_KEY = "projectos-favorite-projects";
+const controlClass = "mt-1 w-full rounded-xl border border-white/[0.1] bg-[#1A1A1A] px-3.5 py-2.5 text-base text-white sm:text-sm";
 
 function toSlug(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -68,16 +104,21 @@ function toSlug(value: string) {
 export function ProjectsDashboard({
   lang,
   projects,
+  currentUser,
   onSelectProject,
   onRefresh,
   projectsLoading,
   projectsError,
   canCreateProject,
+  onOpenPlatformTab,
 }: Props) {
   const t = translations[lang];
   const labels = copy[lang];
   const formId = useId();
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
+  const [page, setPage] = useState(0);
+  const [favorites, setFavorites] = useState<string[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [name, setName] = useState("");
   const [slugOverride, setSlugOverride] = useState<string | null>(null);
@@ -86,24 +127,73 @@ export function ProjectsDashboard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const ArrowIcon = lang === "ar" ? ArrowLeft : ArrowRight;
-  const slug = slugOverride ?? toSlug(name);
-  const query = search.trim().toLocaleLowerCase(lang);
-  const visibleProjects = query
-    ? projects.filter(({ name, slug, description }) =>
-        [name, slug, description].some((value) => value?.toLocaleLowerCase(lang).includes(query))
-      )
-    : projects;
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(FAVORITES_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) setFavorites(parsed.filter((item) => typeof item === "string"));
+      }
+    } catch {
+      // Storage is optional.
+    }
+  }, []);
 
-  const statuses: Record<string, { label: string; className: string }> = {
-    active: { label: t.active, className: "text-emerald-300" },
-    paused: { label: t.paused, className: "text-amber-300" },
-    inactive: { label: t.inactive, className: "text-slate-400" },
-    archived: { label: labels.archived, className: "text-slate-400" },
+  const toggleFavorite = (projectId: string) => {
+    setFavorites((previous) => {
+      const next = previous.includes(projectId)
+        ? previous.filter((id) => id !== projectId)
+        : [projectId, ...previous];
+      try {
+        localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Storage is optional.
+      }
+      return next;
+    });
   };
 
-  const openCreateModal = () => {
+  const firstName = useMemo(() => {
+    const raw = currentUser?.name?.trim() || currentUser?.email?.split("@")[0] || "Developer";
+    return raw.split(/\s+/)[0];
+  }, [currentUser]);
+
+  const slug = slugOverride ?? toSlug(name);
+  const query = search.trim().toLocaleLowerCase(lang);
+
+  const visibleProjects = useMemo(() => {
+    const filtered = projects.filter((project) => {
+      if (statusFilter !== "all" && project.status !== statusFilter) return false;
+      if (!query) return true;
+      return [project.name, project.slug, project.description].some((value) =>
+        value?.toLocaleLowerCase(lang).includes(query)
+      );
+    });
+    return [...filtered].sort((a, b) => {
+      const aFav = favorites.includes(a.id) ? 1 : 0;
+      const bFav = favorites.includes(b.id) ? 1 : 0;
+      return bFav - aFav;
+    });
+  }, [projects, statusFilter, query, lang, favorites]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleProjects.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageStart = safePage * PAGE_SIZE;
+  const pageItems = visibleProjects.slice(pageStart, pageStart + PAGE_SIZE);
+
+  const openCreateModal = (preset?: { name: string; slug: string; description: string; dbType: string }) => {
     setError(null);
+    if (preset) {
+      setName(preset.name);
+      setSlugOverride(preset.slug);
+      setDescription(preset.description);
+      setDbType(preset.dbType);
+    } else {
+      setName("");
+      setSlugOverride(null);
+      setDescription("");
+      setDbType("sqlite");
+    }
     setShowCreateModal(true);
   };
 
@@ -127,12 +217,16 @@ export function ProjectsDashboard({
         return;
       }
 
+      const created = await response.json();
       setName("");
       setSlugOverride(null);
       setDescription("");
       setSearch("");
       setShowCreateModal(false);
       onRefresh();
+      if (created?.project) {
+        onSelectProject(created.project, created.issuedKeys);
+      }
     } catch {
       setError(labels.createError);
     } finally {
@@ -140,114 +234,233 @@ export function ProjectsDashboard({
     }
   };
 
+  const PrevIcon = lang === "ar" ? ChevronRight : ChevronLeft;
+  const NextIcon = lang === "ar" ? ChevronLeft : ChevronRight;
+  const canOpenAdmin =
+    currentUser?.permissions?.manage_users ||
+    currentUser?.permissions?.view_monitoring ||
+    currentUser?.permissions?.manage_alerts;
+  const adminTab: "usersControl" | "logs" | "settings" = currentUser?.permissions?.manage_users
+    ? "usersControl"
+    : currentUser?.permissions?.view_monitoring
+      ? "logs"
+      : "settings";
+
   return (
-    <div className="min-w-0 space-y-5 sm:space-y-6">
-      <header className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{t.projects}</h1>
-          <p className="mt-1 text-sm text-slate-400">{labels.overview}</p>
-        </div>
-        {canCreateProject && (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-sky-600"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t.createProject}
-          </button>
-        )}
+    <div className="mx-auto w-full max-w-5xl space-y-10 pb-12 pt-6 sm:pt-12">
+      <header className="space-y-1.5">
+        <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
+          <span className="bg-gradient-to-r from-amber-300 to-amber-500 bg-clip-text text-transparent">{labels.hello} </span>
+          <span className="bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 bg-clip-text text-transparent">
+            <bdi>{firstName}</bdi>
+          </span>
+        </h1>
+        <p className="text-xl font-normal text-zinc-400">{labels.welcomeBack}</p>
       </header>
 
-      {projects.length > 0 && (
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {[
-            { label: t.projects, value: projects.length },
-            { label: lang === "ar" ? "المشاريع النشطة" : "Active projects", value: projects.filter((project) => project.status === "active").length },
-            { label: lang === "ar" ? "إجمالي الجداول" : "Total tables", value: projects.reduce((total, project) => total + (project.tables?.length ?? 0), 0) },
-          ].map(({ label, value }) => (
-            <div key={label} className="flex items-center justify-between gap-3 rounded-xl border border-cyber-border bg-cyber-card/60 px-4 py-3 sm:block">
-              <dt className="text-sm text-slate-300">{label}</dt>
-              <dd className="text-2xl font-semibold tabular-nums text-white sm:mt-1">{value}</dd>
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10">
+        {/* Left column: Get started & templates (Firebase Console style) */}
+        <section className="space-y-7">
+          <div className="space-y-3">
+            <h2 className="text-sm font-medium text-zinc-300">{labels.getStarted}</h2>
+            {canCreateProject ? (
+              <button
+                type="button"
+                onClick={() => openCreateModal()}
+                className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#1B1B1B] px-5 py-5 text-start transition-colors duration-150 hover:border-white/[0.18] hover:bg-[#222222]"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg text-amber-400">
+                  <Flame className="size-7 fill-amber-500/20" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium text-white">{labels.createCardTitle}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-zinc-400">{labels.createCardSubtitle}</span>
+                </span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-4 rounded-xl border border-white/[0.08] bg-[#1B1B1B] p-5 text-start">
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/[0.04] text-zinc-400">
+                  <FolderGit2 className="size-5" aria-hidden="true" />
+                </span>
+                <p className="text-sm text-zinc-300">{labels.noCreateHint}</p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="text-sm font-medium text-zinc-300">{labels.quickStart}</h2>
+            <div className="space-y-3">
+              {canCreateProject && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateModal({
+                      name: lang === "ar" ? "متجر إلكتروني" : "Storefront API",
+                      slug: `storefront-${Math.random().toString(36).slice(2, 6)}`,
+                      description: lang === "ar"
+                        ? "كتالوج المنتجات والطلبات مع واجهات REST وقاعدة SQLite معزولة"
+                        : "Products & orders workspace with auto-generated REST APIs and isolated SQLite",
+                      dbType: "sqlite",
+                    })
+                  }
+                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-orange-500/35 bg-orange-500/10 text-orange-400">
+                    <Compass className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-white">{labels.templateEcommerceTitle}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-zinc-400">{labels.templateEcommerceDesc}</span>
+                  </span>
+                </button>
+              )}
+
+              {canOpenAdmin && onOpenPlatformTab && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlatformTab(adminTab)}
+                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-orange-500/35 bg-orange-500/10 text-orange-400">
+                    <Shield className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-white">{labels.platformAdminTitle}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-zinc-400">{labels.platformAdminDesc}</span>
+                  </span>
+                </button>
+              )}
             </div>
-          ))}
-        </dl>
-      )}
+          </div>
+        </section>
 
-      {projects.length > 0 && (
-        <label className="relative block w-full max-w-sm">
-          <span className="sr-only">{labels.search}</span>
-          <Search className="pointer-events-none absolute start-3 top-3.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-          <input
-            type="search"
-            placeholder={labels.search}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="min-h-11 w-full rounded-xl border border-cyber-border bg-cyber-dark py-2 pe-3 ps-9 text-base text-white placeholder:text-slate-400 sm:text-sm"
-          />
-        </label>
-      )}
+        {/* Right column: Search & Project list card (Firebase Console style) */}
+        <section className="min-w-0 space-y-2.5">
+          <label className="relative block">
+            <span className="sr-only">{labels.search}</span>
+            <Search className="pointer-events-none absolute start-2.5 top-3 size-4 text-zinc-400" aria-hidden="true" />
+            <input
+              type="search"
+              name="project-search"
+              autoComplete="off"
+              placeholder={labels.search}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(0);
+              }}
+              className="min-h-10 w-full rounded-lg border border-transparent bg-transparent py-2 pe-3 ps-9 text-sm text-white placeholder:text-zinc-400 transition-colors focus:border-white/[0.12] focus:bg-[#181818] focus:outline-none"
+            />
+          </label>
 
-      {projectsError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-sm text-rose-200">
-          <p role="alert">{projectsError}</p>
-          <button type="button" onClick={onRefresh} className="min-h-11 rounded-lg px-3 font-semibold hover:bg-rose-500/10">
-            {labels.retry}
-          </button>
-        </div>
-      )}
+          <div className="rounded-2xl border border-white/[0.08] bg-[#1B1B1B] p-4 shadow-2xl">
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <select
+                aria-label={labels.filterAll}
+                value={statusFilter}
+                onChange={(event) => {
+                  setStatusFilter(event.target.value as "all" | "active" | "paused");
+                  setPage(0);
+                }}
+                className="min-h-8 rounded-full border border-white/[0.1] bg-[#262626] px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20"
+              >
+                <option value="all">{labels.filterAll}</option>
+                <option value="active">{labels.filterActive}</option>
+                <option value="paused">{labels.filterPaused}</option>
+              </select>
+              <span className="text-xs tabular-nums text-zinc-400">
+                {visibleProjects.length} {lang === "ar" ? "مشروع" : "projects"}
+              </span>
+            </div>
 
-      {projectsLoading && projects.length === 0 ? (
-        <p role="status" className="rounded-xl border border-cyber-border bg-cyber-dark p-5 text-sm text-slate-300">{labels.loading}</p>
-      ) : visibleProjects.length > 0 ? (
-        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {visibleProjects.map((project) => {
-            const status = statuses[project.status];
-            return (
-              <li key={project.id} className="flex min-w-0 flex-col rounded-xl border border-cyber-border bg-cyber-card/50 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-cyber-dark px-2 py-1 text-xs text-slate-300" dir="ltr">
-                    <Database className="h-3.5 w-3.5 shrink-0 text-cyber-glow" aria-hidden="true" />
-                    <span className="[overflow-wrap:anywhere]">{engines.find(({ value }) => value === project.dbType)?.label || project.dbType}</span>
-                  </span>
-                  <span className={`inline-flex items-center gap-1.5 text-xs ${status?.className || "text-slate-400"}`}>
-                    <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
-                    {status?.label || labels.statusUnknown}
-                  </span>
+            {projectsError && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+                <p role="alert">{projectsError}</p>
+                <button type="button" onClick={onRefresh} className="min-h-9 rounded-lg px-3 font-semibold hover:bg-rose-500/10">
+                  {labels.retry}
+                </button>
+              </div>
+            )}
+
+            {projectsLoading && projects.length === 0 ? (
+              <p role="status" className="rounded-xl border border-white/[0.06] bg-[#141414] p-6 text-center text-sm text-zinc-300">
+                {labels.loading}
+              </p>
+            ) : pageItems.length > 0 ? (
+              <ul className="space-y-2">
+                {pageItems.map((project) => {
+                  const starred = favorites.includes(project.id);
+                  return (
+                    <li key={project.id}>
+                      <div className="group flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#141414] px-4 py-3 transition-colors duration-150 hover:border-white/[0.14] hover:bg-[#1E1E1E]">
+                        <button
+                          type="button"
+                          onClick={() => onSelectProject(project)}
+                          className="flex min-w-0 flex-1 items-center gap-3.5 text-start"
+                        >
+                          <span className="grid size-8 shrink-0 place-items-center text-zinc-400 transition-colors group-hover:text-sky-400">
+                            <Flame className="size-5" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-sky-400 group-hover:text-sky-300" dir="auto">
+                              {project.name}
+                            </span>
+                            <span className="block truncate font-mono text-xs text-zinc-400" dir="ltr">
+                              {project.slug}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavorite(project.id)}
+                          aria-label={`${starred ? labels.starRemove : labels.starAdd} ${project.name}`}
+                          aria-pressed={starred}
+                          className="grid size-9 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-amber-400"
+                        >
+                          <Star className={`size-4 ${starred ? "fill-amber-400 text-amber-400" : ""}`} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : !projectsError && (
+              <p role="status" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/[0.1] bg-[#141414] p-8 text-center text-sm text-zinc-400">
+                <FolderGit2 className="h-7 w-7 text-zinc-500" aria-hidden="true" />
+                {query ? labels.noMatches : labels.noProjects}
+              </p>
+            )}
+
+            {visibleProjects.length > 0 && (
+              <div className="mt-4 flex items-center justify-end gap-4 pt-1 text-xs tabular-nums text-zinc-400">
+                <span>
+                  {pageStart + 1} – {Math.min(pageStart + PAGE_SIZE, visibleProjects.length)} {labels.of} {visibleProjects.length}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={labels.previousPage}
+                    disabled={safePage === 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    className="grid size-8 place-items-center rounded-lg text-zinc-300 transition-colors hover:bg-white/[0.06] disabled:opacity-35"
+                  >
+                    <PrevIcon className="size-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={labels.nextPage}
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    className="grid size-8 place-items-center rounded-lg text-zinc-300 transition-colors hover:bg-white/[0.06] disabled:opacity-35"
+                  >
+                    <NextIcon className="size-4" aria-hidden="true" />
+                  </button>
                 </div>
-
-                <h2 className="mt-4 text-lg font-semibold text-white [overflow-wrap:anywhere]" dir="auto">{project.name}</h2>
-                <p className="mt-1 text-start font-mono text-xs text-sky-300 [overflow-wrap:anywhere]"><bdi>{project.slug}</bdi></p>
-                {project.description && (
-                  <p className="mt-2 line-clamp-3 text-sm text-slate-400 [overflow-wrap:anywhere]" dir="auto">{project.description}</p>
-                )}
-
-                <div className="mt-auto pt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyber-border/70 pt-3">
-                    <span className="text-xs text-slate-400">
-                      {t.tablesCount} <strong className="ps-1 text-slate-100">{project.tables?.length ?? 0}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onSelectProject(project)}
-                      aria-label={`${t.openProject} ${project.name}`}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-cyber-dark px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-sky-700 hover:text-white"
-                    >
-                      {t.openProject}
-                      <ArrowIcon className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : !projectsError && (
-        <p role="status" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-cyber-border bg-cyber-dark/40 p-8 text-center text-sm text-slate-300">
-          <FolderGit2 className="h-8 w-8 text-slate-400" aria-hidden="true" />
-          {query ? labels.noMatches : labels.noProjects}
-        </p>
-      )}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
 
       {showCreateModal && canCreateProject && (
         <Modal title={t.createProject} closeLabel={labels.close} onClose={() => { if (!saving) setShowCreateModal(false); }}>
@@ -281,7 +494,7 @@ export function ProjectsDashboard({
                   onChange={(event) => setSlugOverride(event.target.value)}
                   className={`${controlClass} font-mono`}
                 />
-                <p id={`${formId}-slug-help`} className="mt-1 text-xs text-slate-400">{labels.slugHelp}</p>
+                <p id={`${formId}-slug-help`} className="mt-1 text-xs text-zinc-400">{labels.slugHelp}</p>
               </div>
 
               <div>
@@ -295,7 +508,7 @@ export function ProjectsDashboard({
                 >
                   {engines.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                 </select>
-                <p id={`${formId}-engine-help`} className="mt-1 text-xs text-slate-400">{labels.engineHelp}</p>
+                <p id={`${formId}-engine-help`} className="mt-1 text-xs text-zinc-400">{labels.engineHelp}</p>
               </div>
 
               <div>
@@ -311,9 +524,9 @@ export function ProjectsDashboard({
               </div>
 
               {error && <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]">{error}</p>}
-              <div className="flex flex-wrap justify-end gap-2 border-t border-cyber-border pt-4">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-300 hover:bg-cyber-card">{t.cancel}</button>
-                <button type="submit" className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60">{saving ? labels.saving : t.create}</button>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-white/[0.08] pt-4">
+                <button type="button" onClick={() => setShowCreateModal(false)} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-zinc-300 hover:bg-white/[0.06]">{t.cancel}</button>
+                <button type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60">{saving ? labels.saving : t.create}</button>
               </div>
             </fieldset>
           </form>

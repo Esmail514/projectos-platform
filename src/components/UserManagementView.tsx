@@ -135,7 +135,7 @@ export function UserManagementView({ lang, currentUser, onCurrentUserChanged }: 
         body: body ? JSON.stringify(body) : undefined,
       });
       if (!response.ok) {
-        setFormError(response.status === 403 ? "forbidden" : kind === "create" && response.status === 400 ? "exists" : "failed");
+        setFormError(response.status === 403 ? "forbidden" : kind === "create" && (response.status === 400 || response.status === 409) ? "exists" : "failed");
         return;
       }
       const data = await response.json();

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { builtinModules } from "node:module";
 import { join, resolve } from "node:path";
 
 type DatabaseAction = { action: "sql"; sql: string } | { action: "image-list" } |
@@ -12,6 +13,7 @@ export class ProjectDatabaseError extends Error {
 
 let activeOperations = 0;
 const pendingOperations: (() => void)[] = [];
+const hasNodeSqlite = builtinModules.includes("sqlite") || builtinModules.includes("node:sqlite");
 
 export async function runProjectDatabase<T>(projectId: string, payload: DatabaseAction): Promise<T> {
   if (activeOperations >= 4) {
@@ -25,10 +27,15 @@ export async function runProjectDatabase<T>(projectId: string, payload: Database
     await mkdir(directory, { recursive: true });
     const filename = createHash("sha256").update(projectId).digest("hex") + ".sqlite";
     return await new Promise<T>((resolveResult, reject) => {
-      const child = spawn(process.execPath, [join(process.cwd(), "src", "lib", "project-database-worker.cjs"), join(directory, filename)], {
+      const workerCommand = hasNodeSqlite ? process.execPath : process.platform === "win32" ? "python" : "python3";
+      const workerScript = join(process.cwd(), "src", "lib", hasNodeSqlite ? "project-database-worker.cjs" : "project-database-worker.py");
+      const workerEnv: NodeJS.ProcessEnv = hasNodeSqlite
+        ? { NODE_ENV: process.env.NODE_ENV, SystemRoot: process.env.SystemRoot, TMP: process.env.TMP, TEMP: process.env.TEMP }
+        : { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMP: process.env.TMP, TEMP: process.env.TEMP, PYTHONUTF8: "1" };
+      const child = spawn(workerCommand, [workerScript, join(directory, filename)], {
         windowsHide: true,
         stdio: ["pipe", "pipe", "ignore"],
-        env: { NODE_ENV: process.env.NODE_ENV, SystemRoot: process.env.SystemRoot, TMP: process.env.TMP, TEMP: process.env.TEMP },
+        env: workerEnv,
       });
       const chunks: Buffer[] = [];
       let bytes = 0;

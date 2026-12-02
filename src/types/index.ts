@@ -32,6 +32,19 @@ export interface Session {
   user?: User;
 }
 
+export interface ProjectApiKeyItem {
+  id: string;
+  projectId: string;
+  name: string;
+  keyType: "publishable" | "secret";
+  keyPrefix: string;
+  keyPreview: string;
+  publicKey?: string | null;
+  isActive: boolean;
+  lastUsedAt?: string | Date | null;
+  createdAt: string | Date;
+}
+
 export interface Project {
   id: string;
   name: string;

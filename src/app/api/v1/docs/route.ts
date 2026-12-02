@@ -14,9 +14,9 @@ function describeColumn(type: string) {
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireUser(req);
-    if (auth.error) return auth.error;
     const projectId = req.nextUrl.searchParams.get("projectId");
+    const auth = await requireUser(req, undefined, projectId ? { projectId } : undefined);
+    if (auth.error) return auth.error;
     const projects = await prisma.project.findMany({
       where: projectId ? { id: projectId } : undefined,
       select: {

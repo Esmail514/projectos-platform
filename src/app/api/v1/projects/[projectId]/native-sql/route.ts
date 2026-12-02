@@ -7,14 +7,14 @@ import { trackProjectResponse } from "@/lib/project-api-telemetry";
 export async function POST(req: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
   return trackProjectResponse(req, async () => {
     try {
-      const auth = await requireUser(req, "execute_sql");
+      const { projectId } = await params;
+      const auth = await requireUser(req, "execute_sql", { projectId });
       if (auth.error) return auth.error;
       // Native SQL can change both schemas and records.
       if (!["manage_schema", "write_records", "delete_records"].every((permission) =>
         hasPermission(auth.user, permission as "manage_schema" | "write_records" | "delete_records"))) {
         return NextResponse.json({ error: "Native SQL requires schema, write and delete permissions." }, { status: 403 });
       }
-      const { projectId } = await params;
       const { sql } = await req.json() ?? {};
       if (typeof sql !== "string" || !sql.trim() || sql.length > 12_000) {
         return NextResponse.json({ error: "Enter an SQL query of up to 12,000 characters." }, { status: 400 });

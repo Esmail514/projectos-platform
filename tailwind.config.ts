@@ -11,20 +11,21 @@ const config: Config = {
     extend: {
       colors: {
         cyber: {
-          darker: "#15111E",
-          dark: "#1C1629",
-          card: "#261E36",
-          border: "#423551",
-          accent: "#8256CF",
-          glow: "#C6ADFF",
-          emerald: "#10B981",
+          darker: "#121212",
+          dark: "#171717",
+          card: "#1E1E1E",
+          border: "#2A2A2A",
+          accent: "#3ECF8E",
+          glow: "#60A5FA",
+          emerald: "#3ECF8E",
           rose: "#F43F5E",
-          amber: "#F59E0B"
-        }
+          amber: "#F59E0B",
+        },
       },
       fontFamily: {
-        sans: ["var(--font-cairo)", "var(--font-inter)", "sans-serif"]
-      }
+        sans: ["var(--font-inter)", "var(--font-cairo)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
     },
   },
   plugins: [],
