@@ -48,3 +48,7 @@ Thumbs.db
 # Deployment artifacts
 projectos-release.tar.gz
 health.json
+
+# Python runtime cache
+__pycache__/
+*.py[cod]

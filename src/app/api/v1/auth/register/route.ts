@@ -1,12 +1,21 @@
 import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { hashPassword, createSession, generateApiKey, getUserPermissions, isSelfSignupEnabled } from "@/lib/auth";
+import {
+  hashPassword,
+  createSession,
+  generateApiKey,
+  getUserPermissions,
+  isSelfSignupEnabled,
+} from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
     if (!isSelfSignupEnabled()) {
-      return NextResponse.json({ success: false, error: "Self-registration is disabled" }, { status: 403 });
+      return NextResponse.json(
+        { success: false, error: "Self-registration is disabled" },
+        { status: 403 },
+      );
     }
     const { email, name, password } = await req.json();
 
@@ -22,7 +31,10 @@ export async function POST(req: NextRequest) {
       password.length > 256
     ) {
       return NextResponse.json(
-        { success: false, error: "A name, email, and password of 8–256 characters are required" },
+        {
+          success: false,
+          error: "A name, email, and password of 8–256 characters are required",
+        },
         { status: 400 },
       );
     }
@@ -33,7 +45,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return NextResponse.json({ success: false, error: "User with this email already exists" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "User with this email already exists" },
+        { status: 400 },
+      );
     }
 
     const apiKey = generateApiKey();
@@ -68,7 +83,9 @@ export async function POST(req: NextRequest) {
 
     response.cookies.set("projectos_session", session.token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure:
+        process.env.NODE_ENV === "production" &&
+        process.env.PROJECTOS_COOKIE_SECURE !== "false",
       sameSite: "lax",
       path: "/",
       maxAge: 30 * 24 * 60 * 60,
@@ -76,6 +93,9 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch {
-    return NextResponse.json({ success: false, error: "Account service unavailable" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: "Account service unavailable" },
+      { status: 500 },
+    );
   }
 }
