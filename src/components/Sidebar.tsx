@@ -22,6 +22,8 @@ import { type Language } from "@/lib/i18n";
 import type { User } from "@/types";
 
 export type WorkspaceTab =
+  | "operations"
+  | "account"
   | "projects"
   | "overview"
   | "tables"
@@ -64,13 +66,14 @@ export function Sidebar({
   currentUser,
   collapsed,
   onToggleCollapse,
-  hasAdvisorWarning = true,
+  hasAdvisorWarning = false,
 }: SidebarProps) {
   const ar = lang === "ar";
   const permissions = currentUser.permissions;
 
   const groups: SidebarItem[][] = [
     [
+      { id: "operations", label: ar ? "إدارة المشروع" : "Project operations", icon: Blocks },
       { id: "overview", label: ar ? "نظرة عامة" : "Project Overview", icon: Home },
       { id: "tables", label: ar ? "محرّر الجداول" : "Table Editor", icon: Table2 },
       {
@@ -84,23 +87,28 @@ export function Sidebar({
       { id: "database", label: ar ? "قاعدة البيانات" : "Database", icon: Database },
       { id: "authentication", label: ar ? "المصادقة والمفاتيح" : "Authentication", icon: KeyRound },
       { id: "storage", label: ar ? "التخزين والصور" : "Storage", icon: FolderClosed },
-      { id: "functions", label: ar ? "واجهات API" : "Edge Functions", icon: Webhook },
+      { id: "functions", label: ar ? "واجهات API" : "REST API", icon: Webhook },
       { id: "compute", label: ar ? "الموارد والأداء" : "Compute", icon: Hexagon, badge: ar ? "جديد" : "NEW" },
-      { id: "realtime", label: ar ? "البريد والتحديثات" : "Realtime", icon: MousePointerClick },
+      { id: "realtime", label: ar ? "البريد والتحديثات" : "Activity & email", icon: MousePointerClick },
     ],
     [
       { id: "advisors", label: ar ? "التنبيهات والنصائح" : "Advisors", icon: Lightbulb, dot: hasAdvisorWarning },
-      { id: "observability", label: ar ? "المراقبة" : "Observability", icon: Telescope, visible: Boolean(permissions?.view_monitoring) },
+      {
+        id: "observability",
+        label: ar ? "المراقبة" : "Observability",
+        icon: Telescope,
+        visible: Boolean(permissions?.view_monitoring),
+      },
       { id: "logs", label: ar ? "السجلات" : "Logs", icon: List, visible: Boolean(permissions?.view_monitoring) },
       { id: "integrations", label: ar ? "التكاملات" : "Integrations", icon: Blocks },
     ],
-    [
-      { id: "settings", label: ar ? "إعدادات المشروع" : "Project Settings", icon: Settings },
-    ],
+    [{ id: "settings", label: ar ? "إعدادات المشروع" : "Project Settings", icon: Settings }],
   ];
 
   const isActive = (id: WorkspaceTab) =>
-    activeTab === id || (id === "functions" && activeTab === "api") || (id === "authentication" && activeTab === "usersControl");
+    activeTab === id ||
+    (id === "functions" && activeTab === "api") ||
+    (id === "authentication" && activeTab === "usersControl");
 
   return (
     <aside
@@ -130,14 +138,13 @@ export function Sidebar({
                     aria-current={active ? "page" : undefined}
                     className={`group relative flex min-h-9 shrink-0 items-center rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors duration-150 ${
                       collapsed ? "lg:justify-center lg:px-0" : "gap-3"
-                    } ${
-                      active
-                        ? "bg-[#252525] text-white"
-                        : "text-zinc-400 hover:bg-[#1D1D1D] hover:text-zinc-100"
-                    }`}
+                    } ${active ? "bg-[#252525] text-white" : "text-zinc-400 hover:bg-[#1D1D1D] hover:text-zinc-100"}`}
                   >
                     <span className="relative grid size-5 shrink-0 place-items-center">
-                      <Icon className={`size-[17px] transition-colors duration-150 ${active ? "text-white" : "text-zinc-400 group-hover:text-zinc-200"}`} aria-hidden="true" />
+                      <Icon
+                        className={`size-[17px] transition-colors duration-150 ${active ? "text-white" : "text-zinc-400 group-hover:text-zinc-200"}`}
+                        aria-hidden="true"
+                      />
                       {dot && (
                         <span
                           aria-hidden="true"
@@ -173,13 +180,16 @@ export function Sidebar({
         <button
           type="button"
           onClick={onToggleCollapse}
-          aria-label={collapsed ? (ar ? "توسيع القائمة" : "Expand sidebar") : (ar ? "طي القائمة" : "Collapse sidebar")}
-          title={collapsed ? (ar ? "توسيع القائمة" : "Expand sidebar") : (ar ? "طي القائمة" : "Collapse sidebar")}
+          aria-label={collapsed ? (ar ? "توسيع القائمة" : "Expand sidebar") : ar ? "طي القائمة" : "Collapse sidebar"}
+          title={collapsed ? (ar ? "توسيع القائمة" : "Expand sidebar") : ar ? "طي القائمة" : "Collapse sidebar"}
           className={`flex min-h-9 w-full items-center rounded-lg px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-[#1E1E1E] hover:text-white ${
             collapsed ? "justify-center px-0" : "gap-2.5"
           }`}
         >
-          <PanelLeft className={`size-4 shrink-0 transition-transform duration-200 ${collapsed ? "rotate-180" : ""}`} aria-hidden="true" />
+          <PanelLeft
+            className={`size-4 shrink-0 transition-transform duration-200 ${collapsed ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
           {!collapsed && <span>{ar ? "طي القائمة" : "Collapse"}</span>}
         </button>
       </div>

@@ -1,46 +1,42 @@
 # ProjectOS
 
-ProjectOS is a private workspace for managing a project catalog, virtual tables, generated REST APIs, users, and platform activity. The workspace supports Arabic (RTL) and English (LTR).
+مساحة عمل لإدارة المشاريع وبيانات التطبيقات ومحتواها، بالعربية والإنجليزية. راجع [دليل التشغيل](OPERATIONS.ar.md) للترقية والتعلّم من المنشورات والنسخ الاحتياطي.
 
-ProjectOS مساحة عمل خاصة لإدارة المشاريع والجداول الافتراضية وواجهات REST والمستخدمين ونشاط المنصة. يوضح [تقرير المراجعة](PROJECTOS-REVIEW.ar.md) الإصلاحات وخارطة طريق ربط المشاريع الخارجية وعزل بياناتها.
+## Local setup
 
-## Run locally
-
-Use Node.js 20 or newer. For a clean checkout, copy `.env.example` to `.env` and set its SQLite URL. Keep your existing `.env` when upgrading. `file:./dev.db` resolves to `prisma/dev.db`.
+Use Node.js 20.20.2 and Python 3.11+ with SQLite. Copy .env.example to .env on a fresh install only. Keep the existing environment, catalog, master key and project files on upgrades. The sample DATABASE_URL resolves to prisma/dev.db.
 
 ```sh
 npm ci
-npm run prisma:generate
-npm run prisma:push
+npm run init:key
+npm run upgrade
 ```
 
-On Windows, if Prisma cannot create a **new** SQLite file, create an empty file at the configured path and rerun `npm run prisma:push`. With the example URL, use `New-Item -ItemType File -Path prisma/dev.db` in PowerShell when the file is absent.
-
-Set `PROJECTOS_ADMIN_EMAIL` and `PROJECTOS_ADMIN_PASSWORD` in your environment or your local `.env` before bootstrapping the first administrator. Use a unique password with at least 12 characters. `PROJECTOS_ADMIN_NAME` is optional. The bootstrap command preserves existing users and credentials.
+For the first administrator set PROJECTOS_ADMIN_EMAIL and PROJECTOS_ADMIN_PASSWORD (12 or more characters) in .env, then run the following commands. Remove bootstrap credentials after use. Rotate legacy demo credentials before using real data.
 
 ```sh
 node --env-file=.env seed-users.js
 npm run dev
 ```
 
-Open [the workspace](http://localhost:3000) and sign in with the configured administrator. An authorized administrator can create further users in **Users & Permissions**. Self-registration is off by default. Setting `PROJECTOS_ALLOW_SELF_SIGNUP=true` grants new signups the platform-wide `VIEWER` role, including read access to the shared catalog and records.
+Open [the workspace](http://localhost:3000). Run `npm run worker` separately for alerts, scheduled jobs and cleanup. Production uses `npm run build` then `npm start`. Both processes need the same working directory, environment, key, persistent volumes and Python runtime.
 
-The previous demo seeder used public passwords. For databases seeded with that version, reset affected passwords and API keys and deactivate unused accounts in **Users & Permissions** before using real data.
+## Data and access
 
-## API and data model
-
-- Generated table endpoints support listing (`GET`), creating (`POST`), and deleting (`DELETE`) records. Lists accept `limit` from 1 to 100 (default 50) and a nonnegative `offset`. Use `/api/v1/docs` while signed in for the current OpenAPI document.
-- Authenticate requests with the session cookie, an `Authorization: Bearer` session token, or `x-api-key`. The API shows a user's key at issuance or rotation. Store it before closing the dialog.
-- Table schemas and records are stored in the shared SQLite database. The selected database engine is catalog metadata. The project SQL editor supports creating logical tables with `CREATE TABLE` and reading a bounded page of rows with `SELECT * FROM table LIMIT 50`. Independent project databases and project-level memberships are planned.
-- The SQL editor stores up to 100 saved pages per user and project. Use **Save page** to persist a draft. On an existing installation, run `npm run prisma:push` and `npm run prisma:generate` before restarting the app to add storage for SQL pages.
-- Project monitoring lists the latest 50 recorded API failures from the last 24 hours. Requests captured by the data and SQL routes are scoped to the selected project.
-- Monitoring shows recent generated API traffic and vitals of the host running ProjectOS. The alert screen supports saving channel settings and sending explicit test notifications. An automatic threshold evaluation worker is planned.
+- Platform permissions cap each project role. Super administrators can access every project. Self-signup defaults to off. Invitation acceptance happens in Account with the invited address.
+- Logical tables and records live in the SQLite catalog. Native SQL uses an independent SQLite file per project. Publish only selected columns and methods through Schema. A database label does not provision a remote server.
+- See `/api/v1/docs?projectId=ID` while signed in. Logical table routes support GET, POST, PATCH and DELETE. Use `?id=ID` for one row, send its updatedAt in If-Match for safe editing, and preview imports with `?preview=true`. Example query components include `limit=50&offset=0&sort=price&dir=asc&filter=title&value=Sample`.
+- Use the platform session or an appropriately scoped x-api-key. Public keys require explicitly public reads. Keep secret keys on the server. Application sessions are separate from workspace credentials.
+- QuickJS functions receive JSON as input and return JSON. They have no injected filesystem or network API. Use a configured webhook for outbound automation. Consumers must deduplicate Idempotency-Key across retries.
+- Remote sources are operator-configured. PostgreSQL and MySQL support catalog inspection and bounded previews. HTTP connections read the configured JSON endpoint. They do not deploy, administer or provision infrastructure.
 
 ## Verification
 
 ```sh
-npx tsc --noEmit --incremental false
+npm run lint
+npm run typecheck
 npm run build
+npm test
 ```
 
-Run `node test-auth-rbac.js` against a disposable local instance with sample data from `node prisma/seed.js`. Provide `PROJECTOS_TEST_BASE_URL`, `PROJECTOS_TEST_ADMIN_EMAIL`, and `PROJECTOS_TEST_ADMIN_PASSWORD` in the test process environment. Use a separate SQLite file for the disposable instance.
+The integration suite runs the production build against a disposable SQLite catalog, separate project files and loopback HTTP services. Never seed the demo fixtures into production.

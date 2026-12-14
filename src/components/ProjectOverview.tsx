@@ -28,37 +28,34 @@ interface VitalsResponse {
   success: boolean;
   vitals: SystemVitals;
   stats: TelemetryStats;
+  period: string;
+  points: { at: number; requests: number; errors: number }[];
 }
 
-interface FailuresResponse {
-  success: boolean;
-  total: number;
-  failureCount: number;
-}
-
-function TelemetrySparkline({ active, hasErrors }: { active: boolean; hasErrors: boolean }) {
-  const stroke = !active ? "#3F3F46" : hasErrors ? "#F59E0B" : "#3ECF8E";
+function RequestHistory({ points, ar }: { points: VitalsResponse["points"]; ar: boolean }) {
+  const max = Math.max(1, ...points.map((p) => p.requests));
   return (
-    <svg viewBox="0 0 240 44" className="h-11 w-full overflow-visible" aria-hidden="true">
-      <line x1="0" y1="36" x2="240" y2="36" stroke="#27272A" strokeDasharray="3 3" strokeWidth="1" />
-      {active ? (
-        <>
-          <path
-            d="M0,36 C30,36 45,28 70,29 C95,30 110,16 140,18 C165,20 185,10 215,12 L240,14 L240,42 L0,42 Z"
-            fill={hasErrors ? "rgba(245, 158, 11, 0.12)" : "rgba(62, 207, 142, 0.12)"}
-          />
-          <path
-            d="M0,36 C30,36 45,28 70,29 C95,30 110,16 140,18 C165,20 185,10 215,12 L240,14"
-            fill="none"
-            stroke={stroke}
-            strokeWidth="1.75"
-            strokeLinecap="round"
-          />
-        </>
-      ) : (
-        <line x1="0" y1="36" x2="240" y2="36" stroke="#3F3F46" strokeWidth="1.5" />
-      )}
-    </svg>
+    <figure className="space-y-3">
+      <figcaption className="text-sm text-slate-400">
+        {ar ? "الطلبات خلال الفترة المحددة · الأخطاء بالبرتقالي" : "Requests over time · errors in amber"}
+      </figcaption>
+      <div dir="ltr" className="flex items-end gap-1 h-24 border-b border-zinc-700">
+        {points.map((p) => (
+          <div
+            key={p.at}
+            title={new Date(p.at).toLocaleString() + " · " + p.requests + " / " + p.errors}
+            className="flex-1 rounded-t-sm bg-emerald-500/60 flex items-end"
+            style={{ height: (100 * p.requests) / max + "%" }}
+          >
+            <div className="w-full bg-amber-400" style={{ height: (100 * p.errors) / (p.requests || 1) + "%" }} />
+          </div>
+        ))}
+      </div>
+      <div dir="ltr" className="flex justify-between text-xs text-zinc-400">
+        <span>{points[0] && new Date(points[0].at).toLocaleString()}</span>
+        <span>{ar ? "الآن" : "Now"}</span>
+      </div>
+    </figure>
   );
 }
 
@@ -66,31 +63,26 @@ export function ProjectOverview({ lang, project }: Props) {
   const ar = lang === "ar";
   const [copied, setCopied] = useState(false);
   const [diagramTab, setDiagramTab] = useState<"diagram" | "details">("diagram");
-  const [timeframe, setTimeframe] = useState<"5m" | "24h">("5m");
+  const [timeframe, setTimeframe] = useState<string>("5m");
   const [keysCount, setKeysCount] = useState<number | null>(null);
   const [imagesCount, setImagesCount] = useState<number | null>(null);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [origin, setOrigin] = useState("");
 
-  const vitalsUrl = `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`;
-  const { data: vitalsData } = useMonitoringPoll<VitalsResponse>(vitalsUrl, 5_000);
-  const { data: failuresData } = useMonitoringPoll<FailuresResponse>(
-    `/api/v1/monitoring/failures?projectId=${encodeURIComponent(project.id)}`,
-    10_000
-  );
-
+  const vitalsUrl = `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}&period=${timeframe}`;
+  const { data: vitalsData, errorStatus } = useMonitoringPoll<VitalsResponse>(vitalsUrl, 5_000);
   useEffect(() => {
     setOrigin(window.location.origin);
     const controller = new AbortController();
     Promise.allSettled([
       fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null
+        r.ok ? r.json() : null,
       ),
       fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/db-images`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null
+        r.ok ? r.json() : null,
       ),
       fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null
+        r.ok ? r.json() : null,
       ),
     ]).then(([keysRes, imagesRes, emailRes]) => {
       if (controller.signal.aborted) return;
@@ -98,7 +90,7 @@ export function ProjectOverview({ lang, project }: Props) {
         setKeysCount((keysRes.value.keys as ProjectApiKeyItem[]).length);
       }
       if (imagesRes.status === "fulfilled" && Array.isArray(imagesRes.value?.images)) {
-        setImagesCount(imagesRes.value.images.length);
+        setImagesCount(imagesRes.value.total ?? imagesRes.value.images.length);
       }
       if (emailRes.status === "fulfilled" && typeof emailRes.value?.configured === "boolean") {
         setSmtpConfigured(emailRes.value.configured);
@@ -123,29 +115,22 @@ export function ProjectOverview({ lang, project }: Props) {
   const tablesCount = project.tables?.length ?? 0;
   const totalRecords = (project.tables ?? []).reduce(
     (sum, table) => sum + ((table as { _count?: { records?: number } })._count?.records ?? 0),
-    0
+    0,
   );
   const vitals = vitalsData?.vitals;
-  const stats = vitalsData?.stats;
-
-  const totalRequests = timeframe === "5m" ? (stats?.totalRequests ?? 0) : (failuresData?.total ?? 0);
-  const failureRequests = timeframe === "5m"
-    ? (stats?.status4xx ?? 0) + (stats?.status5xx ?? 0)
-    : (failuresData?.failureCount ?? 0);
-  const successRate = totalRequests > 0
-    ? Math.max(0, Math.round(((totalRequests - failureRequests) / totalRequests) * 1000) / 10)
-    : 0;
-
+  const stats = vitalsData?.period === timeframe && errorStatus === null ? vitalsData.stats : undefined;
+  const totalRequests = stats?.totalRequests ?? "—";
+  const successRate = stats?.totalRequests ? ((stats.status2xx / stats.totalRequests) * 100).toFixed(1) + "%" : "—";
   const tiles = [
     {
       label: ar ? "الحالة" : "STATUS",
-      value: project.status === "active" ? (ar ? "سليم" : "Healthy") : project.status,
+      value: project.status === "active" ? (ar ? "نشط" : "Active") : project.status,
       icon: Activity,
       iconClass: "border-emerald-500/25 bg-emerald-500/10 text-emerald-400",
     },
     {
-      label: ar ? "محرك البيانات" : "COMPUTE SIZE",
-      value: project.dbType.toUpperCase(),
+      label: ar ? "محرك البيانات" : "DATABASE",
+      value: "SQLite",
       badge: ar ? "معزول" : "ISOLATED",
       icon: Cpu,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
@@ -159,7 +144,16 @@ export function ProjectOverview({ lang, project }: Props) {
     },
     {
       label: ar ? "مفاتيح API" : "API KEYS",
-      value: keysCount === null ? "…" : keysCount > 0 ? (ar ? `${keysCount} مفاتيح نشطة` : `${keysCount} active keys`) : (ar ? "غير مُنشأة" : "Not generated"),
+      value:
+        keysCount === null
+          ? "…"
+          : keysCount > 0
+            ? ar
+              ? `${keysCount} مفاتيح نشطة`
+              : `${keysCount} active keys`
+            : ar
+              ? "غير مُنشأة"
+              : "Not generated",
       icon: KeyRound,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
       href: "#settings",
@@ -182,7 +176,7 @@ export function ProjectOverview({ lang, project }: Props) {
 
   const serviceCards = [
     {
-      name: ar ? "قاعدة البيانات" : "POSTGRES",
+      name: ar ? "قاعدة البيانات" : "Catalog",
       href: "#database",
       active: tablesCount > 0,
       hasErrors: false,
@@ -192,13 +186,13 @@ export function ProjectOverview({ lang, project }: Props) {
       ],
     },
     {
-      name: ar ? "واجهات REST" : "EDGE FUNCTIONS",
+      name: ar ? "واجهات REST" : "REST API",
       href: "#functions",
       active: (stats?.totalRequests ?? 0) > 0,
-      hasErrors: ((stats?.status4xx ?? 0) + (stats?.status5xx ?? 0)) > 0,
+      hasErrors: (stats?.status4xx ?? 0) + (stats?.status5xx ?? 0) > 0,
       stats: [
-        { label: ar ? "ناجحة" : "WARNINGS", value: stats?.status4xx ?? 0, dot: "bg-amber-400" },
-        { label: ar ? "أخطاء" : "ERRORS", value: stats?.status5xx ?? 0, dot: "bg-rose-400" },
+        { label: "4xx", value: stats?.status4xx ?? "—", dot: "bg-amber-400" },
+        { label: "5xx", value: stats?.status5xx ?? "—", dot: "bg-rose-400" },
       ],
     },
     {
@@ -207,8 +201,8 @@ export function ProjectOverview({ lang, project }: Props) {
       active: (keysCount ?? 0) > 0,
       hasErrors: false,
       stats: [
-        { label: ar ? "مفاتيح" : "KEYS", value: keysCount ?? 0, dot: "bg-amber-400" },
-        { label: ar ? "حالة" : "ERRORS", value: 0, dot: "bg-rose-400" },
+        { label: ar ? "مفاتيح" : "KEYS", value: keysCount ?? "—", dot: "bg-amber-400" },
+        { label: ar ? "الدور" : "Role", value: project.projectRole ?? "—", dot: "bg-rose-400" },
       ],
     },
     {
@@ -217,8 +211,12 @@ export function ProjectOverview({ lang, project }: Props) {
       active: (imagesCount ?? 0) > 0 || smtpConfigured === true,
       hasErrors: false,
       stats: [
-        { label: ar ? "ملفات" : "FILES", value: imagesCount ?? 0, dot: "bg-amber-400" },
-        { label: "SMTP", value: smtpConfigured ? 1 : 0, dot: smtpConfigured ? "bg-emerald-400" : "bg-rose-400" },
+        { label: ar ? "ملفات" : "FILES", value: imagesCount ?? "—", dot: "bg-amber-400" },
+        {
+          label: "SMTP",
+          value: smtpConfigured == null ? "—" : smtpConfigured ? 1 : 0,
+          dot: smtpConfigured ? "bg-emerald-400" : "bg-rose-400",
+        },
       ],
     },
   ];
@@ -232,6 +230,28 @@ export function ProjectOverview({ lang, project }: Props) {
             <h1 className="text-balance break-words text-3xl font-semibold tracking-tight text-white" dir="auto">
               {project.name}
             </h1>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {[
+                ["schema", ar ? "المخطط وواجهات REST" : "Schema & REST"],
+                ["backup", ar ? "النسخ" : "Backups"],
+                ["report", ar ? "التقارير" : "Reports"],
+                ["posts", ar ? "المحتوى" : "Content"],
+              ]
+                .filter(([id]) =>
+                  id === "report"
+                    ? project.projectPermissions?.view_monitoring
+                    : id === "posts"
+                      ? project.projectPermissions?.write_records
+                      : id === "backup"
+                        ? project.projectRole === "OWNER"
+                        : ["OWNER", "ADMIN"].includes(project.projectRole ?? ""),
+                )
+                .map(([id, label]) => (
+                  <a key={id} href={"?project=" + project.id + "&tool=" + id + "#operations"} className="studio-button">
+                    {label}
+                  </a>
+                ))}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <span dir="ltr" className="truncate font-mono text-xs text-zinc-400">
                 {fullBaseUrl}
@@ -241,8 +261,12 @@ export function ProjectOverview({ lang, project }: Props) {
                 onClick={copyBaseUrl}
                 className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#1C1C1C] px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
               >
-                {copied ? <Check className="size-3 text-emerald-400" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
-                <span>{copied ? (ar ? "تم النسخ" : "Copied") : (ar ? "نسخ" : "Copy")}</span>
+                {copied ? (
+                  <Check className="size-3 text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3" aria-hidden="true" />
+                )}
+                <span>{copied ? (ar ? "تم النسخ" : "Copied") : ar ? "نسخ" : "Copy"}</span>
               </button>
             </div>
           </div>
@@ -262,7 +286,9 @@ export function ProjectOverview({ lang, project }: Props) {
                           {value}
                         </span>
                       ) : (
-                        <span className={`truncate text-sm font-medium text-zinc-100 ${mono ? "font-mono text-xs text-zinc-300" : ""}`}>
+                        <span
+                          className={`truncate text-sm font-medium text-zinc-100 ${mono ? "font-mono text-xs text-zinc-300" : ""}`}
+                        >
                           {value}
                         </span>
                       )}
@@ -321,16 +347,21 @@ export function ProjectOverview({ lang, project }: Props) {
                     <Database className="size-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white">{ar ? "قاعدة البيانات الأساسية" : "Primary Database"}</p>
+                    <p className="text-sm font-semibold text-white">
+                      {ar ? "قاعدة البيانات الأساسية" : "Primary Database"}
+                    </p>
                     <p className="mt-0.5 truncate text-xs text-zinc-400">
                       {ar ? "SQLite معزول لكل مشروع" : "Isolated Per-Project SQLite"}
                     </p>
                     <p className="truncate font-mono text-[11px] text-zinc-500" dir="ltr">
-                      {project.dbType} · {project.slug}
+                      {project.environment} · {project.slug}
                     </p>
                   </div>
                 </div>
-                <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] tabular-nums text-zinc-400" dir="ltr">
+                <div
+                  className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] tabular-nums text-zinc-400"
+                  dir="ltr"
+                >
                   <span>CPU {vitals?.cpuUsage != null ? `${vitals.cpuUsage}%` : "—"}</span>
                   <span>·</span>
                   <span>RAM {vitals ? `${vitals.memoryUsagePercent}%` : "—"}</span>
@@ -353,7 +384,9 @@ export function ProjectOverview({ lang, project }: Props) {
                 </div>
                 <div className="flex items-center justify-between text-zinc-300">
                   <span>{ar ? "أنوية المعالج" : "CPU Cores"}</span>
-                  <span className="font-mono tabular-nums text-white">{vitals ? `${vitals.cpuCores} (${vitals.arch})` : "—"}</span>
+                  <span className="font-mono tabular-nums text-white">
+                    {vitals ? `${vitals.cpuCores} (${vitals.arch})` : "—"}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-zinc-300">
                   <span>{ar ? "بيئة التشغيل" : "Runtime"}</span>
@@ -378,12 +411,12 @@ export function ProjectOverview({ lang, project }: Props) {
               <span className="text-sm text-zinc-400">{ar ? "إجمالي الطلبات" : "Total Requests"}</span>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-semibold tabular-nums text-white">{successRate.toFixed(1)}%</span>
+              <span className="text-lg font-semibold tabular-nums text-white">{successRate}</span>
               <span className="text-sm text-zinc-400">{ar ? "نسبة النجاح" : "Success Rate"}</span>
             </div>
           </div>
           <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#181818] p-0.5 text-xs">
-            {(["5m", "24h"] as const).map((period) => (
+            {(["5m", "1h", "24h", "7d", "30d"] as const).map((period) => (
               <button
                 key={period}
                 type="button"
@@ -392,12 +425,29 @@ export function ProjectOverview({ lang, project }: Props) {
                   timeframe === period ? "bg-[#262626] text-white" : "text-zinc-400 hover:text-white"
                 }`}
               >
-                {period === "5m" ? (ar ? "آخر 5 دقائق" : "Last 5 minutes") : (ar ? "آخر 24 ساعة" : "Last 24 hours")}
+                {ar
+                  ? ({ "5m": "٥ د", "1h": "ساعة", "24h": "يوم", "7d": "أسبوع", "30d": "٣٠ يومًا" } as const)[period]
+                  : period}
               </button>
             ))}
           </div>
         </div>
 
+        {stats && vitalsData && stats.totalRequests > 0 ? (
+          <RequestHistory points={vitalsData.points} ar={ar} />
+        ) : (
+          <p role="status" className="text-sm text-zinc-400">
+            {errorStatus !== null
+              ? ar
+                ? "القياسات غير متاحة"
+                : "Metrics unavailable"
+              : stats
+                ? ar
+                  ? "لا توجد طلبات مسجّلة"
+                  : "No requests recorded"
+                : "…"}
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {serviceCards.map((card) => (
             <a
@@ -425,9 +475,7 @@ export function ProjectOverview({ lang, project }: Props) {
                   ))}
                 </div>
               </div>
-              <div className="mt-4">
-                <TelemetrySparkline active={card.active} hasErrors={card.hasErrors} />
-              </div>
+              <div className="mt-4"></div>
             </a>
           ))}
         </div>

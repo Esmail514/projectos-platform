@@ -10,6 +10,8 @@ const keySelect = {
   projectId: true,
   name: true,
   keyType: true,
+  expiresAt: true,
+  allowedTables: true,
   keyPrefix: true,
   keyPreview: true,
   publicKey: true,
@@ -22,17 +24,22 @@ function isKeyType(value: unknown): value is ProjectApiKeyType {
   return value === "publishable" || value === "secret";
 }
 
+function activeKeys(projectId: string) {
+  return { projectId, isActive: true, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] };
+}
+
 export async function GET(req: NextRequest, { params }: Context) {
   try {
-    const auth = await requireUser(req);
+    const { projectId } = await params;
+    const auth = await requireUser(req, undefined, { projectId, human: true });
     if (auth.error) return auth.error;
 
-    const { projectId } = await params;
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
     if (!project) return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
 
+    if (auth.user.allowedTables) return NextResponse.json({ success: true, keys: [] });
     const keys = await prisma.projectApiKey.findMany({
-      where: { projectId, isActive: true },
+      where: activeKeys(projectId),
       select: keySelect,
       orderBy: [{ keyType: "asc" }, { createdAt: "desc" }],
     });
@@ -44,10 +51,10 @@ export async function GET(req: NextRequest, { params }: Context) {
 
 export async function POST(req: NextRequest, { params }: Context) {
   try {
-    const auth = await requireUser(req, "manage_schema");
+    const { projectId } = await params;
+    const auth = await requireUser(req, "manage_schema", { projectId, human: true, admin: true });
     if (auth.error) return auth.error;
 
-    const { projectId } = await params;
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
     if (!project) return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
 
@@ -58,7 +65,7 @@ export async function POST(req: NextRequest, { params }: Context) {
       const issuedKeys: Partial<Record<ProjectApiKeyType, string>> = {};
       const keys = await prisma.$transaction(async (tx) => {
         const existing = await tx.projectApiKey.findMany({
-          where: { projectId, isActive: true },
+          where: activeKeys(projectId),
           select: { keyType: true },
         });
         const typesToCreate: ProjectApiKeyType[] = [];
@@ -91,26 +98,32 @@ export async function POST(req: NextRequest, { params }: Context) {
           });
         }
         return tx.projectApiKey.findMany({
-          where: { projectId, isActive: true },
+          where: activeKeys(projectId),
           select: keySelect,
           orderBy: [{ keyType: "asc" }, { createdAt: "desc" }],
         });
       });
 
-      return NextResponse.json({ success: true, keys, issuedKeys }, { status: Object.keys(issuedKeys).length ? 201 : 200 });
+      return NextResponse.json(
+        { success: true, keys, issuedKeys },
+        { status: Object.keys(issuedKeys).length ? 201 : 200 },
+      );
     }
 
     if (action === "rotate") {
       const keyType = body?.keyType;
       const keyId = typeof body?.keyId === "string" ? body.keyId : undefined;
       if (!isKeyType(keyType)) {
-        return NextResponse.json({ success: false, error: "Valid keyType ('publishable' or 'secret') is required" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: "Valid keyType ('publishable' or 'secret') is required" },
+          { status: 400 },
+        );
       }
       const material = createProjectApiKeyMaterial(keyType);
       const result = await prisma.$transaction(async (tx) => {
         if (keyId) {
-          const target = await tx.projectApiKey.findFirst({ where: { id: keyId, projectId, isActive: true } });
-          if (!target) return null;
+          const target = await tx.projectApiKey.findFirst({ where: { id: keyId, ...activeKeys(projectId) } });
+          if (!target || target.keyType !== keyType) return null;
           await tx.projectApiKey.update({
             where: { id: target.id },
             data: {
@@ -121,18 +134,7 @@ export async function POST(req: NextRequest, { params }: Context) {
             },
           });
         } else {
-          await tx.projectApiKey.deleteMany({ where: { projectId, keyType } });
-          await tx.projectApiKey.create({
-            data: {
-              projectId,
-              name: keyType === "publishable" ? "Default Publishable Key" : "Default Secret Key",
-              keyType,
-              keyHash: material.keyHash,
-              keyPrefix: material.keyPrefix,
-              keyPreview: material.keyPreview,
-              publicKey: material.publicKey,
-            },
-          });
+          return null;
         }
         await tx.auditLog.create({
           data: {
@@ -143,7 +145,7 @@ export async function POST(req: NextRequest, { params }: Context) {
           },
         });
         const keys = await tx.projectApiKey.findMany({
-          where: { projectId, isActive: true },
+          where: activeKeys(projectId),
           select: keySelect,
           orderBy: [{ keyType: "asc" }, { createdAt: "desc" }],
         });
@@ -160,9 +162,23 @@ export async function POST(req: NextRequest, { params }: Context) {
     const keyType = body?.keyType;
     const rawName = typeof body?.name === "string" ? body.name.trim() : "";
     if (!isKeyType(keyType) || !rawName || rawName.length > 80) {
-      return NextResponse.json({ success: false, error: "Provide a valid keyType and name (1-80 chars)" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Provide a valid keyType and name (1-80 chars)" },
+        { status: 400 },
+      );
     }
-    const existingCount = await prisma.projectApiKey.count({ where: { projectId, isActive: true } });
+    const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+    const allowedTables = body.allowedTables;
+    if (
+      (expiresAt && !(expiresAt > new Date())) ||
+      (allowedTables != null &&
+        (!Array.isArray(allowedTables) ||
+          !allowedTables.length ||
+          allowedTables.length > 100 ||
+          allowedTables.some((t: unknown) => typeof t !== "string" || !/^[a-z0-9_]{1,63}$/.test(t))))
+    )
+      return NextResponse.json({ error: "Invalid key scope" }, { status: 400 });
+    const existingCount = await prisma.projectApiKey.count({ where: activeKeys(projectId) });
     if (existingCount >= 20) {
       return NextResponse.json({ success: false, error: "Maximum 20 active API keys per project" }, { status: 400 });
     }
@@ -173,6 +189,8 @@ export async function POST(req: NextRequest, { params }: Context) {
         data: {
           projectId,
           name: rawName,
+          expiresAt,
+          allowedTables: allowedTables ? JSON.stringify(allowedTables) : null,
           keyType,
           keyHash: material.keyHash,
           keyPrefix: material.keyPrefix,
@@ -190,36 +208,43 @@ export async function POST(req: NextRequest, { params }: Context) {
         },
       });
       const keys = await tx.projectApiKey.findMany({
-        where: { projectId, isActive: true },
+        where: activeKeys(projectId),
         select: keySelect,
         orderBy: [{ keyType: "asc" }, { createdAt: "desc" }],
       });
       return { key, keys };
     });
 
-    return NextResponse.json({
-      success: true,
-      key: created.key,
-      keys: created.keys,
-      issuedKey: { id: created.key.id, keyType, rawKey: material.rawKey },
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        key: created.key,
+        keys: created.keys,
+        issuedKey: { id: created.key.id, keyType, rawKey: material.rawKey },
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    if (error instanceof SyntaxError) return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
+    if (error instanceof SyntaxError)
+      return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
     return NextResponse.json({ success: false, error: "Could not manage project API keys" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest, { params }: Context) {
   try {
-    const auth = await requireUser(req, "manage_schema");
+    const { projectId } = await params;
+    const auth = await requireUser(req, "manage_schema", { projectId, human: true, admin: true });
     if (auth.error) return auth.error;
 
-    const { projectId } = await params;
     const keyId = req.nextUrl.searchParams.get("id");
     if (!keyId) return NextResponse.json({ success: false, error: "Key ID is required" }, { status: 400 });
 
     const keys = await prisma.$transaction(async (tx) => {
-      const deleted = await tx.projectApiKey.delete({ where: { id: keyId, projectId }, select: { name: true, keyType: true } });
+      const deleted = await tx.projectApiKey.delete({
+        where: { id: keyId, projectId },
+        select: { name: true, keyType: true },
+      });
       await tx.auditLog.create({
         data: {
           projectId,
@@ -229,7 +254,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
         },
       });
       return tx.projectApiKey.findMany({
-        where: { projectId, isActive: true },
+        where: activeKeys(projectId),
         select: keySelect,
         orderBy: [{ keyType: "asc" }, { createdAt: "desc" }],
       });

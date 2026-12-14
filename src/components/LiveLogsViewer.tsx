@@ -8,7 +8,10 @@ import { AuditLogItem } from "@/types";
 
 interface LogsResponse {
   success: boolean;
-  logs: (Pick<AuditLogItem, "id" | "action" | "target" | "createdAt"> & { project?: { name: string } | null })[];
+  logs: (Pick<AuditLogItem, "id" | "action" | "target" | "createdAt"> & {
+    actorId?: string;
+    project?: { name: string } | null;
+  })[];
 }
 
 const copy = {
@@ -36,16 +39,20 @@ const copy = {
   },
 };
 
-export function LiveLogsViewer({ lang }: { lang: Language }) {
+export function LiveLogsViewer({ lang, projectId }: { lang: Language; projectId?: string }) {
   const t = translations[lang];
   const labels = copy[lang];
   const [filter, setFilter] = useState("");
-  const { data, errorStatus, loading, refresh } = useMonitoringPoll<LogsResponse>("/api/v1/monitoring/logs", 5_000);
+  const { data, errorStatus, loading, refresh } = useMonitoringPoll<LogsResponse>(
+    "/api/v1/monitoring/logs" + (projectId ? "?projectId=" + encodeURIComponent(projectId) : ""),
+    5_000,
+  );
   const query = filter.trim().toLowerCase();
   const logs = data?.logs ?? [];
   const visibleLogs = query
     ? logs.filter(({ action, target, project }) =>
-        [action, target, project?.name].join(" ").toLowerCase().includes(query))
+        [action, target, project?.name].join(" ").toLowerCase().includes(query),
+      )
     : logs;
   const time = new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "medium" });
   const number = new Intl.NumberFormat(lang);
@@ -72,7 +79,10 @@ export function LiveLogsViewer({ lang }: { lang: Language }) {
       </header>
 
       {errorStatus !== null && (
-        <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+        >
           {errorStatus === 401 ? t.loginRequired : errorStatus === 403 ? t.permissionDenied : labels.error}
           {data && <p className="mt-1 text-slate-300">{labels.stale}</p>}
         </div>
@@ -90,7 +100,10 @@ export function LiveLogsViewer({ lang }: { lang: Language }) {
             <label className="w-full max-w-md space-y-1.5 text-sm font-medium text-slate-200">
               <span>{labels.search}</span>
               <span className="relative block">
-                <Search className="pointer-events-none absolute start-3 top-3.5 h-4 w-4 text-slate-400" aria-hidden="true" />
+                <Search
+                  className="pointer-events-none absolute start-3 top-3.5 h-4 w-4 text-slate-400"
+                  aria-hidden="true"
+                />
                 <input
                   type="search"
                   name="activity-search"
@@ -102,7 +115,8 @@ export function LiveLogsViewer({ lang }: { lang: Language }) {
               </span>
             </label>
             <p className="text-sm text-slate-400">
-              {labels.matches} <span className="ms-1 tabular-nums text-slate-200">{number.format(visibleLogs.length)}</span>
+              {labels.matches}{" "}
+              <span className="ms-1 tabular-nums text-slate-200">{number.format(visibleLogs.length)}</span>
             </p>
           </div>
 
@@ -121,13 +135,20 @@ export function LiveLogsViewer({ lang }: { lang: Language }) {
                     <time className="text-xs tabular-nums text-slate-400" dateTime={String(log.createdAt)}>
                       {time.format(new Date(log.createdAt))}
                     </time>
-                    <code dir="ltr" translate="no" className="rounded bg-cyber-dark px-2 py-1 text-xs font-medium text-cyber-glow [overflow-wrap:anywhere]">
+                    <code
+                      dir="ltr"
+                      translate="no"
+                      className="rounded bg-cyber-dark px-2 py-1 text-xs font-medium text-cyber-glow [overflow-wrap:anywhere]"
+                    >
                       {log.action}
                     </code>
                     <bdi className="text-sm font-medium text-white [overflow-wrap:anywhere]">{log.target}</bdi>
+                    {log.actorId && <code className="text-xs text-zinc-400">{log.actorId}</code>}
                   </div>
                   {log.project?.name && (
-                    <p className="mt-1.5 text-sm text-slate-400 [overflow-wrap:anywhere]"><bdi>{log.project.name}</bdi></p>
+                    <p className="mt-1.5 text-sm text-slate-400 [overflow-wrap:anywhere]">
+                      <bdi>{log.project.name}</bdi>
+                    </p>
                   )}
                 </li>
               ))}

@@ -1,0 +1,109 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { getBearerToken, requireUser, verifyPassword } from "@/lib/auth";
+import { authenticator, throttled, verifyOtp } from "@/lib/account";
+import { digest, seal, unseal } from "@/lib/vault";
+
+const fail = (status = 400) => NextResponse.json({ error: "Check credentials or invitation" }, { status });
+async function account(req: NextRequest) {
+  const token = getBearerToken(req) ?? req.cookies.get("projectos_session")?.value;
+  if (!token || req.headers.has("x-api-key") || req.headers.has("apikey")) return;
+  const auth = await requireUser(req);
+  if (auth.error) return;
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: auth.user.id } });
+  return { user, hash: digest(token) };
+}
+export async function GET(req: NextRequest) {
+  const result = await account(req);
+  if (!result) return fail(401);
+  const { user, hash } = result;
+  const [sessions, invitations] = await Promise.all([
+    prisma.session.findMany({
+      where: { userId: user.id, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.invitation.findMany({
+      where: { email: user.email, expiresAt: { gt: new Date() } },
+      include: { project: { select: { name: true } } },
+    }),
+  ]);
+  return NextResponse.json(
+    {
+      enabled: !!user.otpSecret,
+      invitations,
+      sessions: sessions.map(({ token, id, device, createdAt, expiresAt }) => ({
+        id,
+        device,
+        createdAt,
+        expiresAt,
+        current: token === hash,
+      })),
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
+}
+export async function POST(req: NextRequest) {
+  const result = await account(req);
+  if (!result) return fail(401);
+  const { user, hash } = result;
+  const { action, id, password, otp } = (await req.json().catch(() => ({}))) ?? {};
+  if (action === "revoke" && typeof id === "string") {
+    await prisma.session.deleteMany({ where: { id, userId: user.id, token: { not: hash } } });
+  } else if (["accept", "decline"].includes(action) && typeof id === "string") {
+    const ok = await prisma.$transaction(async (tx) => {
+      const invite = await tx.invitation.findFirst({ where: { id, email: user.email, expiresAt: { gt: new Date() } } });
+      if (!invite) return false;
+      await tx.invitation.delete({ where: { id } });
+      if (action === "accept") {
+        const { projectId, role } = invite;
+        await tx.membership.upsert({
+          where: { projectId_userId: { projectId, userId: user.id } },
+          create: { projectId, userId: user.id, role },
+          update: {},
+        });
+        await tx.auditLog.create({
+          data: { projectId, actorId: user.id, action: "INVITE_ACCEPT", target: user.email },
+        });
+      }
+      return true;
+    });
+    if (!ok) return fail(404);
+  } else {
+    if (
+      throttled(user.id) ||
+      typeof password !== "string" ||
+      password.length > 256 ||
+      !(await verifyPassword(password, user.passwordHash))
+    )
+      return fail(403);
+    if (action === "setup" && !user.otpSecret) {
+      const totp = authenticator(user.email);
+      await prisma.user.update({ where: { id: user.id }, data: { otpPending: seal(totp.secret.base32, user.id) } });
+      return NextResponse.json({ secret: totp.secret.base32 }, { headers: { "Cache-Control": "no-store" } });
+    }
+    const enable = action === "enable";
+    let lastOtpStep: bigint | null = null;
+    if (enable) {
+      if (user.otpSecret || !user.otpPending || typeof otp !== "string") return fail();
+      const now = Date.now();
+      const delta = authenticator(user.email, unseal(user.otpPending, user.id)).validate({
+        token: otp,
+        window: 1,
+        timestamp: now,
+      });
+      if (delta === null) return fail();
+      lastOtpStep = BigInt(Math.floor(now / 30000) + delta);
+    } else if (action !== "disable" || !(await verifyOtp(user, otp))) return fail();
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id, otpPending: user.otpPending, otpSecret: user.otpSecret },
+        data: { otpSecret: enable ? user.otpPending : null, otpPending: null, lastOtpStep },
+      }),
+      prisma.session.deleteMany({ where: { userId: user.id, token: { not: hash } } }),
+      prisma.auditLog.create({
+        data: { actorId: user.id, target: user.email, action: enable ? "MFA_ENABLE" : "MFA_DISABLE" },
+      }),
+    ]);
+  }
+  return NextResponse.json({ success: true });
+}

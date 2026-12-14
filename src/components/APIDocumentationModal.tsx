@@ -7,7 +7,7 @@ import { Language, translations } from "@/lib/i18n";
 
 interface OpenAPISpec {
   openapi: string;
-  paths: Record<string, Partial<Record<"get" | "post" | "delete", { summary?: string }>>>;
+  paths: Record<string, Partial<Record<"get" | "post" | "patch" | "delete", { summary?: string }>>>;
 }
 
 const copy = {
@@ -24,6 +24,7 @@ const copy = {
     clipboardError: "تعذّر النسخ. يمكنك تحديد المسار ونسخه يدويًا.",
     get: "قراءة السجلات",
     post: "إضافة سجل",
+    patch: "تعديل سجل",
     delete: "حذف سجل بمعرّفه",
   },
   en: {
@@ -39,6 +40,7 @@ const copy = {
     clipboardError: "Could not copy the path. Select the path to copy it manually.",
     get: "List records",
     post: "Create a record",
+    patch: "Update a record",
     delete: "Delete a record by ID",
   },
 };
@@ -46,6 +48,7 @@ const copy = {
 const methods = [
   { key: "get", color: "bg-sky-500/15 text-sky-300" },
   { key: "post", color: "bg-emerald-500/15 text-emerald-300" },
+  { key: "patch", color: "bg-amber-500/15 text-amber-200" },
   { key: "delete", color: "bg-rose-500/15 text-rose-300" },
 ] as const;
 
@@ -139,7 +142,12 @@ export function DocumentationContent({ lang, projectId }: { lang: Language; proj
     );
   }
 
-  if (!spec) return <p role="status" className="text-sm text-slate-300">{labels.loading}</p>;
+  if (!spec)
+    return (
+      <p role="status" className="text-sm text-slate-300">
+        {labels.loading}
+      </p>
+    );
 
   const paths = Object.entries(spec.paths);
   return (
@@ -156,7 +164,9 @@ export function DocumentationContent({ lang, projectId }: { lang: Language; proj
       <p className="text-sm text-slate-400">{labels.permissions}</p>
 
       {paths.length === 0 ? (
-        <p className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4 text-sm text-slate-300">{labels.empty}</p>
+        <p className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4 text-sm text-slate-300">
+          {labels.empty}
+        </p>
       ) : (
         <ul className="space-y-3">
           {paths.map(([path, operations]) => {
@@ -164,7 +174,11 @@ export function DocumentationContent({ lang, projectId }: { lang: Language; proj
             return (
               <li key={path} className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card/60 p-3 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code dir="ltr" translate="no" className="min-w-0 text-xs font-semibold text-white [overflow-wrap:anywhere] sm:text-sm">
+                  <code
+                    dir="ltr"
+                    translate="no"
+                    className="min-w-0 text-xs font-semibold text-white [overflow-wrap:anywhere] sm:text-sm"
+                  >
                     {path}
                   </code>
                   <button
@@ -172,27 +186,46 @@ export function DocumentationContent({ lang, projectId }: { lang: Language; proj
                     onClick={() => void copyPath(path)}
                     className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-cyber-border px-3 text-sm text-slate-200 hover:border-cyber-glow hover:text-white"
                   >
-                    {copied ? <Check className="h-4 w-4 text-emerald-300" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                    {copied ? (
+                      <Check className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                    )}
                     {copied ? t.copied : labels.copyPath}
                   </button>
                 </div>
                 <ul className="flex flex-wrap gap-2">
-                  {methods.filter(({ key }) => operations[key]).map(({ key, color }) => (
-                    <li key={key} className="flex flex-wrap items-center gap-2 rounded-lg bg-cyber-dark px-2.5 py-2 text-xs text-slate-300">
-                      <code dir="ltr" translate="no" className={"rounded px-1.5 py-0.5 font-semibold uppercase " + color}>{key}</code>
-                      {labels[key]}
-                    </li>
-                  ))}
+                  {methods
+                    .filter(({ key }) => operations[key])
+                    .map(({ key, color }) => (
+                      <li
+                        key={key}
+                        className="flex flex-wrap items-center gap-2 rounded-lg bg-cyber-dark px-2.5 py-2 text-xs text-slate-300"
+                      >
+                        <code
+                          dir="ltr"
+                          translate="no"
+                          className={"rounded px-1.5 py-0.5 font-semibold uppercase " + color}
+                        >
+                          {key}
+                        </code>
+                        {labels[key]}
+                      </li>
+                    ))}
                 </ul>
                 {clipboard?.path === path && !clipboard.ok && (
-                  <p role="alert" className="text-sm text-rose-300">{labels.clipboardError}</p>
+                  <p role="alert" className="text-sm text-rose-300">
+                    {labels.clipboardError}
+                  </p>
                 )}
               </li>
             );
           })}
         </ul>
       )}
-      <span role="status" className="sr-only">{clipboard?.ok ? t.copied : ""}</span>
+      <span role="status" className="sr-only">
+        {clipboard?.ok ? t.copied : ""}
+      </span>
     </div>
   );
 }

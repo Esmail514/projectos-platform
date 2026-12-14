@@ -23,13 +23,14 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
 
   const tabs: { id: WorkspaceTab; label: string }[] = useMemo(
     () => [
+      { id: "operations", label: ar ? "إدارة المشروع والنسخ والمهام والمحتوى" : "Operations, backups, jobs & content" },
       { id: "overview", label: ar ? "نظرة عامة على المشروع" : "Project Overview" },
       { id: "tables", label: ar ? "محرّر الجداول" : "Table Editor" },
       { id: "sql", label: ar ? "محرّر SQL" : "SQL Editor" },
       { id: "database", label: ar ? "قاعدة البيانات" : "Database" },
       { id: "authentication", label: ar ? "المصادقة والمفاتيح" : "Authentication & Keys" },
       { id: "storage", label: ar ? "التخزين والصور" : "Storage" },
-      { id: "functions", label: ar ? "واجهات API" : "Edge Functions / REST" },
+      { id: "functions", label: ar ? "واجهات API" : "REST API" },
       { id: "compute", label: ar ? "الموارد والأداء" : "Compute" },
       { id: "realtime", label: ar ? "البريد والتحديثات" : "Realtime & Email" },
       { id: "advisors", label: ar ? "التنبيهات والنصائح" : "Advisors" },
@@ -38,18 +39,23 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
       { id: "integrations", label: ar ? "التكاملات" : "Integrations" },
       { id: "settings", label: ar ? "إعدادات المشروع ومفاتيح API" : "Project Settings & API Keys" },
     ],
-    [ar]
+    [ar],
   );
 
   const matchedTabs = selectedProject
     ? tabs.filter((item) => !needle || item.label.toLowerCase().includes(needle) || item.id.includes(needle))
     : [];
   const matchedProjects = projects.filter(
-    (project) => !needle || project.name.toLowerCase().includes(needle) || project.slug.toLowerCase().includes(needle)
+    (project) => !needle || project.name.toLowerCase().includes(needle) || project.slug.toLowerCase().includes(needle),
   );
 
   return (
-    <Modal title={ar ? "الانتقال السريع" : "Quick Jump"} closeLabel={ar ? "إغلاق" : "Close"} onClose={onClose} className="max-w-xl">
+    <Modal
+      title={ar ? "الانتقال السريع" : "Quick Jump"}
+      closeLabel={ar ? "إغلاق" : "Close"}
+      onClose={onClose}
+      className="max-w-xl"
+    >
       <div className="space-y-4">
         <label className="relative block">
           <span className="sr-only">{ar ? "ابحث عن تبويب أو مشروع" : "Search tabs or projects"}</span>
@@ -80,7 +86,13 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
                   }}
                   className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-slate-200 hover:bg-cyber-card hover:text-white"
                 >
-                  {tab.id === "sql" ? <SquareTerminal className="size-4 text-emerald-400" aria-hidden="true" /> : tab.id === "settings" ? <Settings className="size-4 text-emerald-400" aria-hidden="true" /> : <Table2 className="size-4 text-sky-400" aria-hidden="true" />}
+                  {tab.id === "sql" ? (
+                    <SquareTerminal className="size-4 text-emerald-400" aria-hidden="true" />
+                  ) : tab.id === "settings" ? (
+                    <Settings className="size-4 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Table2 className="size-4 text-sky-400" aria-hidden="true" />
+                  )}
                   <span>{tab.label}</span>
                 </button>
               ))}
@@ -89,9 +101,7 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
 
           {matchedProjects.length > 0 && (
             <div className="space-y-1">
-              <p className="px-2 text-[11px] font-semibold uppercase text-slate-400">
-                {ar ? "المشاريع" : "Projects"}
-              </p>
+              <p className="px-2 text-[11px] font-semibold uppercase text-slate-400">{ar ? "المشاريع" : "Projects"}</p>
               {matchedProjects.map((project) => (
                 <button
                   key={project.id}
@@ -104,7 +114,9 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
                 >
                   <span className="flex items-center gap-2.5 truncate">
                     <FolderGit2 className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
-                    <span className="truncate font-medium" dir="auto">{project.name}</span>
+                    <span className="truncate font-medium" dir="auto">
+                      {project.name}
+                    </span>
                   </span>
                   <span className="font-mono text-xs text-slate-400">{project.slug}</span>
                 </button>

@@ -1,15 +1,17 @@
+import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { getBearerToken } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
-    const tokens = [getBearerToken(req), req.cookies.get("projectos_session")?.value]
-      .filter((value): value is string => Boolean(value));
+    const tokens = [getBearerToken(req), req.cookies.get("projectos_session")?.value].filter((value): value is string =>
+      Boolean(value),
+    );
 
     if (tokens.length) {
       await prisma.session.deleteMany({
-        where: { token: { in: tokens } },
+        where: { token: { in: tokens.map(digest) } },
       });
     }
 

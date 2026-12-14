@@ -49,11 +49,15 @@ const telemetryWindowSeconds = 5 * 60;
 const telemetryCacheDurationMs = 3_000;
 let telemetryCache: { until: number; stats: Promise<TelemetryStats> } | undefined;
 
-async function queryTelemetryStats(now: number, projectId?: string): Promise<TelemetryStats> {
+async function queryTelemetryStats(
+  now: number,
+  projectId?: string,
+  seconds = telemetryWindowSeconds,
+): Promise<TelemetryStats> {
   const groups = await prisma.telemetryEvent.groupBy({
     by: ["statusCode"],
     where: {
-      createdAt: { gte: new Date(now - telemetryWindowSeconds * 1000) },
+      createdAt: { gte: new Date(now - seconds * 1000) },
       path: projectId ? { startsWith: "/api/v1/projects/" + projectId + "/" } : undefined,
     },
     _count: { _all: true },
@@ -76,17 +80,17 @@ async function queryTelemetryStats(now: number, projectId?: string): Promise<Tel
   return {
     totalRequests,
     avgLatencyMs: totalRequests ? Math.round((totalLatency / totalRequests) * 10) / 10 : 0,
-    requestsPerSecond: Math.round(totalRequests / telemetryWindowSeconds * 100) / 100,
-    successRate: totalRequests ? Math.round(status2xx / totalRequests * 100) : 0,
+    requestsPerSecond: Math.round((totalRequests / seconds) * 100) / 100,
+    successRate: totalRequests ? Math.round((status2xx / totalRequests) * 100) : 0,
     status2xx,
     status4xx,
     status5xx,
   };
 }
 
-export function getTelemetryStats(projectId?: string): Promise<TelemetryStats> {
+export function getTelemetryStats(projectId?: string, seconds = telemetryWindowSeconds): Promise<TelemetryStats> {
   const now = Date.now();
-  if (projectId) return queryTelemetryStats(now, projectId);
+  if (projectId) return queryTelemetryStats(now, projectId, seconds);
   if (telemetryCache && telemetryCache.until > now) return telemetryCache.stats;
 
   const stats = queryTelemetryStats(now).catch((error: unknown) => {
@@ -95,4 +99,21 @@ export function getTelemetryStats(projectId?: string): Promise<TelemetryStats> {
   });
   telemetryCache = { until: now + telemetryCacheDurationMs, stats };
   return stats;
+}
+
+export const windows = { "5m": 300, "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 };
+export async function trend(projectId: string, period: keyof typeof windows) {
+  const seconds = windows[period],
+    end = Date.now(),
+    start = end - seconds * 1000;
+  const width = (seconds * 1000) / 20;
+  const rows = await prisma.$queryRaw<{ bucket: bigint; requests: bigint; errors: bigint }[]>`
+ SELECT CAST((CAST(createdAt AS INTEGER)-${start})/${width} AS INTEGER) AS bucket,
+ COUNT(*) AS requests,SUM(CASE WHEN statusCode>=400 THEN 1 ELSE 0 END) AS errors
+ FROM TelemetryEvent WHERE createdAt>=${new Date(start)} AND createdAt<${new Date(end)} AND path LIKE ${"/api/v1/projects/" + projectId + "/%"}
+ GROUP BY bucket`;
+  return Array.from({ length: 20 }, (_, i) => {
+    const row = rows.find((r) => Number(r.bucket) === i);
+    return { at: start + width * i, requests: Number(row?.requests ?? 0), errors: Number(row?.errors ?? 0) };
+  });
 }

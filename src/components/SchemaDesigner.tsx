@@ -55,7 +55,8 @@ const copy = {
 
 const columnTypes: ColumnSchema["type"][] = ["string", "number", "boolean", "json", "datetime"];
 const reservedTables = new Set(["tables", "sql"]);
-const controlClass = "mt-1 w-full min-w-0 rounded-lg border border-cyber-border bg-cyber-card px-3 py-2.5 text-base text-white sm:text-sm";
+const controlClass =
+  "mt-1 w-full min-w-0 rounded-lg border border-cyber-border bg-cyber-card px-3 py-2.5 text-base text-white sm:text-sm";
 
 export function SchemaDesigner({ lang, project, onTableCreated, onClose, currentUser }: Props) {
   const t = translations[lang];
@@ -84,7 +85,7 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
   };
 
   const updateColumn = (key: number, changes: Partial<ColumnSchema>) => {
-    setColumns((previous) => previous.map((column) => column.key === key ? { ...column, ...changes } : column));
+    setColumns((previous) => previous.map((column) => (column.key === key ? { ...column, ...changes } : column)));
     setError(null);
   };
 
@@ -116,7 +117,10 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
           name,
           displayName: displayName.trim() || name,
           description: description.trim(),
-          columns: columns.map(({ name, displayName, type, isRequired }) => ({
+          columns: columns.map(({ name, displayName, type, isRequired, isUnique, reference, defaultValue }) => ({
+            isUnique,
+            reference,
+            defaultValue,
             name,
             displayName: displayName?.trim() || name,
             type,
@@ -142,7 +146,15 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
   };
 
   return (
-    <Modal title={t.addTable} closeLabel={labels.close} onClose={() => { if (!saving) onClose(); }} className="max-w-2xl" description={project.name}>
+    <Modal
+      title={t.addTable}
+      closeLabel={labels.close}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      className="max-w-2xl"
+      description={project.name}
+    >
       <form onSubmit={handleSave}>
         <fieldset disabled={saving || !canManageSchema} className="min-w-0 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -157,10 +169,15 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
                 spellCheck={false}
                 aria-describedby={`${formId}-identifier`}
                 value={name}
-                onChange={(event) => { setName(event.target.value.toLowerCase()); setError(null); }}
+                onChange={(event) => {
+                  setName(event.target.value.toLowerCase());
+                  setError(null);
+                }}
                 className={`${controlClass} font-mono`}
               />
-              <span id={`${formId}-identifier`} className="mt-1 block text-xs font-normal text-slate-400">{labels.identifier}</span>
+              <span id={`${formId}-identifier`} className="mt-1 block text-xs font-normal text-slate-400">
+                {labels.identifier}
+              </span>
             </label>
             <label className="text-sm font-medium text-slate-200">
               {t.tableDisplayName}
@@ -188,7 +205,9 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
 
           <section className="space-y-2" aria-labelledby={`${formId}-columns`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 id={`${formId}-columns`} className="text-sm font-semibold text-white">{t.columns}</h3>
+              <h3 id={`${formId}-columns`} className="text-sm font-semibold text-white">
+                {t.columns}
+              </h3>
               <button
                 type="button"
                 onClick={addColumn}
@@ -200,8 +219,13 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
             </div>
 
             {columns.map((column, index) => (
-              <fieldset key={column.key} className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-xl border border-cyber-border bg-cyber-darker p-3 sm:grid-cols-2">
-                <legend className="px-2 text-xs text-slate-300">{labels.field} {index + 1}</legend>
+              <fieldset
+                key={column.key}
+                className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-xl border border-cyber-border bg-cyber-darker p-3 sm:grid-cols-2"
+              >
+                <legend className="px-2 text-xs text-slate-300">
+                  {labels.field} {index + 1}
+                </legend>
                 <label className="min-w-0 text-xs font-medium text-slate-300">
                   {t.columnName}
                   <input
@@ -232,11 +256,50 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
                   {t.columnType}
                   <select
                     value={column.type}
-                    onChange={(event) => updateColumn(column.key, { type: event.target.value as ColumnSchema["type"] })}
+                    onChange={(event) =>
+                      updateColumn(column.key, { type: event.target.value as ColumnSchema["type"], reference: null })
+                    }
                     className={controlClass}
                   >
-                    {columnTypes.map((type) => <option key={type} value={type}>{labels.types[type]}</option>)}
+                    {columnTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {labels.types[type]}
+                      </option>
+                    ))}
                   </select>
+                </label>
+                <label className="text-xs">
+                  {lang === "ar" ? "قيمة افتراضية" : "Default"}
+                  <input
+                    className={controlClass}
+                    value={column.defaultValue ?? ""}
+                    onChange={(e) => updateColumn(column.key, { defaultValue: e.target.value })}
+                  />
+                </label>
+                {column.type === "string" && (
+                  <label className="text-xs">
+                    {lang === "ar" ? "ارتباط بالسجل" : "Reference"}
+                    <select
+                      className={controlClass}
+                      value={column.reference ?? ""}
+                      onChange={(e) => updateColumn(column.key, { reference: e.target.value || null })}
+                    >
+                      <option value="">—</option>
+                      {project.tables?.map((t) => (
+                        <option key={t.id} value={t.name}>
+                          {t.name}.id
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="text-xs">
+                  <input
+                    type="checkbox"
+                    checked={!!column.isUnique}
+                    onChange={(e) => updateColumn(column.key, { isUnique: e.target.checked })}
+                  />{" "}
+                  {lang === "ar" ? "فريد" : "Unique"}
                 </label>
                 <div className="flex items-center justify-between gap-2">
                   <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-300">
@@ -252,7 +315,10 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
                     <button
                       type="button"
                       aria-label={`${labels.remove} ${column.displayName || column.name}`}
-                      onClick={() => { setColumns((previous) => previous.filter(({ key }) => key !== column.key)); setError(null); }}
+                      onClick={() => {
+                        setColumns((previous) => previous.filter(({ key }) => key !== column.key));
+                        setError(null);
+                      }}
                       className="inline-grid h-11 w-11 place-items-center rounded-lg text-slate-300 hover:bg-rose-500/10 hover:text-rose-300"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -265,13 +331,27 @@ export function SchemaDesigner({ lang, project, onTableCreated, onClose, current
         </fieldset>
 
         {(error || !canManageSchema) && (
-          <p role="alert" className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]">
+          <p
+            role="alert"
+            className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]"
+          >
             {error || t.permissionDenied}
           </p>
         )}
         <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-cyber-border pt-4">
-          <button type="button" onClick={onClose} disabled={saving} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-300 hover:bg-cyber-card disabled:opacity-60">{t.cancel}</button>
-          <button type="submit" disabled={saving || !canManageSchema} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={saving}
+            className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-300 hover:bg-cyber-card disabled:opacity-60"
+          >
+            {t.cancel}
+          </button>
+          <button
+            type="submit"
+            disabled={saving || !canManageSchema}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
+          >
             <Save className="h-4 w-4" aria-hidden="true" />
             {saving ? labels.saving : t.saveTable}
           </button>

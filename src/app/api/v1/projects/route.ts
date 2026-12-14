@@ -1,3 +1,5 @@
+import { projectsFor } from "@/lib/access";
+import { scopeUser } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -8,18 +10,44 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await requireUser(req);
     if (auth.error) return auth.error;
+    const selected = req.nextUrl.searchParams.get("details");
     const projects = await prisma.project.findMany({
+      where: projectsFor(auth.user),
       include: {
-        tables: {
-          include: {
-            columns: true,
-            _count: { select: { records: true } },
-          },
-        },
+        organization: { select: { id: true, name: true } },
+        memberships: { where: { userId: auth.user.id }, select: { role: true, allowedTables: true } },
+        tables: selected
+          ? false
+          : {
+              include: {
+                columns: true,
+                _count: { select: { records: true } },
+              },
+            },
       },
       orderBy: { createdAt: "desc" },
     });
-    return NextResponse.json({ success: true, projects });
+    const tables =
+      selected && projects.some((p) => p.id === selected)
+        ? await prisma.tableSchema.findMany({
+            where: { projectId: selected },
+            include: { columns: true, _count: { select: { records: true } } },
+          })
+        : [];
+    return NextResponse.json({
+      success: true,
+      projects: projects.map(({ memberships, ...project }) => {
+        const scoped = scopeUser(auth.user, memberships[0]?.role ?? "VIEWER", memberships[0]?.allowedTables);
+        const list = selected ? (project.id === selected ? tables : undefined) : project.tables;
+        const visible =
+          project.status !== "active"
+            ? []
+            : scoped.allowedTables
+              ? list?.filter((t) => scoped.allowedTables!.includes(t.name))
+              : list;
+        return { ...project, tables: visible, projectRole: scoped.projectRole, projectPermissions: scoped.permissions };
+      }),
+    });
   } catch {
     return NextResponse.json({ success: false, error: "Could not load projects" }, { status: 500 });
   }
@@ -32,15 +60,27 @@ export async function POST(req: NextRequest) {
     if (auth.error) return auth.error;
 
     const body = await req.json();
-    const { name, slug, description, dbType = "postgresql" } = body ?? {};
-    const cleanSlug = typeof slug === "string" ? slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-") : "";
+    const { name, slug, description, dbType = "sqlite" } = body ?? {};
+    const cleanSlug =
+      typeof slug === "string"
+        ? slug
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]/g, "-")
+        : "";
 
-    if (typeof name !== "string" || !name.trim() || name.length > 160 || !/[a-z0-9]/.test(cleanSlug) || cleanSlug.length > 120 ||
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      name.length > 160 ||
+      !/[a-z0-9]/.test(cleanSlug) ||
+      cleanSlug.length > 120 ||
       (description != null && (typeof description !== "string" || description.length > 2000)) ||
-      !["postgresql", "sqlite", "mysql"].includes(dbType)) {
+      !["postgresql", "sqlite", "mysql"].includes(dbType)
+    ) {
       return NextResponse.json(
         { success: false, error: "A valid project name, slug, description, and database type are required" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -53,6 +93,38 @@ export async function POST(req: NextRequest) {
           slug: cleanSlug,
           description: description?.trim() || null,
           dbType,
+          memberships: { create: { userId: auth.user.id, role: "OWNER" } },
+          environment: ["development", "staging", "production"].includes(body.environment)
+            ? body.environment
+            : "development",
+          ...(body.template === "store"
+            ? {
+                tables: {
+                  create: [
+                    {
+                      name: "products",
+                      columns: {
+                        create: [
+                          { name: "title", isRequired: true },
+                          { name: "price", type: "number", isRequired: true },
+                          { name: "stock", type: "number", defaultValue: "0" },
+                        ],
+                      },
+                    },
+                    {
+                      name: "orders",
+                      columns: {
+                        create: [
+                          { name: "product_id", reference: "products", isRequired: true },
+                          { name: "quantity", type: "number", isRequired: true },
+                          { name: "status", defaultValue: "pending" },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              }
+            : {}),
           apiKeys: {
             create: [
               {
@@ -75,9 +147,27 @@ export async function POST(req: NextRequest) {
           },
         },
       });
+      if (body.template === "store" && body.samples === true) {
+        const products = await transaction.tableSchema.findFirstOrThrow({
+          where: { projectId: created.id, name: "products" },
+        });
+        const orders = await transaction.tableSchema.findFirstOrThrow({
+          where: { projectId: created.id, name: "orders" },
+        });
+        const product = await transaction.recordRow.create({
+          data: { tableId: products.id, data: JSON.stringify({ title: "Sample", price: 10, stock: 5 }) },
+        });
+        await transaction.recordRow.create({
+          data: {
+            tableId: orders.id,
+            data: JSON.stringify({ product_id: product.id, quantity: 1, status: "pending" }),
+          },
+        });
+      }
       await transaction.auditLog.create({
         data: {
           projectId: created.id,
+          actorId: auth.user.id,
           action: "PROJECT_CREATE",
           target: created.name,
           details: `Created by ${auth.user.email} (${auth.user.role})`,
@@ -86,13 +176,17 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
-    return NextResponse.json({
-      success: true,
-      project,
-      issuedKeys: { publishable: publishable.rawKey, secret: secret.rawKey },
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        project,
+        issuedKeys: { publishable: publishable.rawKey, secret: secret.rawKey },
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    if (error instanceof SyntaxError) return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
+    if (error instanceof SyntaxError)
+      return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ success: false, error: "This project slug already exists" }, { status: 409 });
     }

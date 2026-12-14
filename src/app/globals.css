@@ -65,3 +65,11 @@ textarea {
   background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
   background-size: 18px 18px;
 }
+
+@layer components {
+  .studio-input { @apply min-h-10 max-w-full min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500; }
+  .studio-button { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-100 hover:border-emerald-500/60 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50; }
+  .studio-form { @apply flex flex-wrap items-end gap-3 border-b border-zinc-800 py-5; }
+  .studio-form label { @apply flex min-w-0 max-w-full flex-col gap-1.5 text-sm text-zinc-300; }
+  .studio-row { @apply flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 py-3 text-sm [overflow-wrap:anywhere]; }
+}

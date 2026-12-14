@@ -80,7 +80,9 @@ export function Navbar({
 
           {currentUser && selectedProject && (
             <>
-              <span className="text-slate-600" aria-hidden="true">/</span>
+              <span className="text-slate-600" aria-hidden="true">
+                /
+              </span>
               <button
                 type="button"
                 onClick={onBackToProjects}
@@ -93,7 +95,9 @@ export function Navbar({
                 </span>
               </button>
 
-              <span className="hidden text-slate-600 sm:inline" aria-hidden="true">/</span>
+              <span className="hidden text-slate-600 sm:inline" aria-hidden="true">
+                /
+              </span>
 
               {/* Project Switcher Dropdown */}
               <div className="relative">
@@ -104,7 +108,9 @@ export function Navbar({
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-white transition-colors hover:bg-cyber-card"
                 >
                   <Box className="size-3.5 text-slate-400" aria-hidden="true" />
-                  <span className="max-w-32 truncate sm:max-w-44" dir="auto">{selectedProject.name}</span>
+                  <span className="max-w-32 truncate sm:max-w-44" dir="auto">
+                    {selectedProject.name}
+                  </span>
                   <ChevronDown className="size-3.5 text-slate-400" aria-hidden="true" />
                 </button>
 
@@ -134,8 +140,12 @@ export function Navbar({
                                 : "text-slate-300 hover:bg-cyber-card/60 hover:text-white"
                             }`}
                           >
-                            <span className="min-w-0 truncate font-medium" dir="auto">{project.name}</span>
-                            {project.id === selectedProject.id && <Check className="size-3.5 shrink-0 text-emerald-400" aria-hidden="true" />}
+                            <span className="min-w-0 truncate font-medium" dir="auto">
+                              {project.name}
+                            </span>
+                            {project.id === selectedProject.id && (
+                              <Check className="size-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                            )}
                           </button>
                         ))}
                       </div>
@@ -155,7 +165,7 @@ export function Navbar({
               </div>
 
               <span className="hidden rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300 md:inline-block">
-                {selectedProject.status === "active" ? (ar ? "نشط" : "PRODUCTION") : selectedProject.status}
+                {selectedProject.status === "active" ? selectedProject.environment : selectedProject.status}
               </span>
 
               {onOpenConnect && (
@@ -174,6 +184,11 @@ export function Navbar({
 
         {/* Right: Quick Search, Utilities, Language, User */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {currentUser && (
+            <a href="#account" className="studio-button">
+              {ar ? "حسابي" : "Account"}
+            </a>
+          )}
           {currentUser && selectedProject && onOpenCommand && (
             <button
               type="button"
@@ -190,9 +205,12 @@ export function Navbar({
 
           {currentUser && selectedProject && (
             <>
-              <a href="#advisors" title={ar ? "التنبيهات والنصائح" : "Advisors"} className={`${iconButtonClass} relative hidden sm:flex`}>
+              <a
+                href="#advisors"
+                title={ar ? "التنبيهات والنصائح" : "Advisors"}
+                className={`${iconButtonClass} relative hidden sm:flex`}
+              >
                 <Lightbulb className="size-4" aria-hidden="true" />
-                <span className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-amber-400" aria-hidden="true" />
               </a>
               {currentUser.permissions?.manage_schema && currentUser.permissions?.execute_sql && (
                 <a href="#sql" title={ar ? "محرّر SQL" : "SQL Editor"} className={`${iconButtonClass} hidden sm:flex`}>
@@ -203,13 +221,29 @@ export function Navbar({
           )}
 
           {currentUser && onOpenDocs && (
-            <button type="button" onClick={onOpenDocs} aria-label={t.apiDocs} title={t.apiDocs} className={iconButtonClass}>
-              {selectedProject ? <HelpCircle className="size-4" aria-hidden="true" /> : <BookOpen className="size-4" aria-hidden="true" />}
+            <button
+              type="button"
+              onClick={onOpenDocs}
+              aria-label={t.apiDocs}
+              title={t.apiDocs}
+              className={iconButtonClass}
+            >
+              {selectedProject ? (
+                <HelpCircle className="size-4" aria-hidden="true" />
+              ) : (
+                <BookOpen className="size-4" aria-hidden="true" />
+              )}
             </button>
           )}
 
           {currentUser && onOpenAlerts && currentUser.permissions?.manage_alerts && (
-            <button type="button" onClick={onOpenAlerts} aria-label={t.settings} title={t.settings} className={iconButtonClass}>
+            <button
+              type="button"
+              onClick={onOpenAlerts}
+              aria-label={t.settings}
+              title={t.settings}
+              className={iconButtonClass}
+            >
               <Bell className="size-4 text-amber-300" aria-hidden="true" />
             </button>
           )}

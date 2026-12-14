@@ -24,7 +24,7 @@ const copy = {
     generating: "جارٍ التوليد…",
     noKeys: "لم يتم توليد مفاتيح API لهذا المشروع بعد.",
     publishableTitle: "المفتاح العام (API Key / Publishable)",
-    publishableDesc: "آمن للاستخدام في الواجهة الأمامية لعمليات القراءة (GET) على جداول وبيانات هذا المشروع فقط.",
+    publishableDesc: "يقرأ الجداول التي أتحتها صراحةً للمفتاح العام. راجع الأعمدة قبل الإتاحة.",
     secretTitle: "المفتاح السري (Secret API Key)",
     secretDesc: "صلاحية كاملة على هذا المشروع (إضافة وحذف السجلات، إنشاء الجداول، وتنفيذ SQL). لا تشاركه في المتصفح.",
     secretBanner: "احفظ هذا المفتاح السري الآن؛ يُعرض كاملاً عند التوليد أو التدوير فقط لحماية القاعدة.",
@@ -52,7 +52,8 @@ const copy = {
   },
   en: {
     title: "Project API Keys",
-    subtitle: "Use the Publishable API Key for client read access and the Secret API Key for full server-side project operations.",
+    subtitle:
+      "Use the Publishable API Key for client read access and the Secret API Key for full server-side project operations.",
     loading: "Loading project API keys…",
     loadError: "Could not load project API keys.",
     retry: "Retry",
@@ -63,7 +64,8 @@ const copy = {
     publishableDesc: "Safe for client apps to read (GET) records, schemas, images, and OpenAPI docs for this project.",
     secretTitle: "Secret API Key",
     secretDesc: "Full project access (insert/delete records, manage schemas, execute SQL). Keep strictly server-side.",
-    secretBanner: "Copy your new Secret API Key now. For security, only a masked preview is shown after leaving this screen.",
+    secretBanner:
+      "Copy your new Secret API Key now. For security, only a masked preview is shown after leaving this screen.",
     copy: "Copy",
     copied: "Copied",
     reveal: "Show",
@@ -96,29 +98,34 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revealedPublishable, setRevealedPublishable] = useState(true);
-  const [revealedSecret, setRevealedSecret] = useState(true);
+  const [revealedSecret, setRevealedSecret] = useState(false);
   const [issuedSecret, setIssuedSecret] = useState<string | null>(() => initialIssuedKeys?.secret ?? null);
-  const [issuedPublishable, setIssuedPublishable] = useState<string | null>(() => initialIssuedKeys?.publishable ?? null);
+  const [issuedPublishable, setIssuedPublishable] = useState<string | null>(
+    () => initialIssuedKeys?.publishable ?? null,
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyType, setNewKeyType] = useState<"publishable" | "secret">("publishable");
 
   const endpoint = `/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`;
 
-  const loadKeys = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const response = await fetch(endpoint, { signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Failed");
-      const data = await response.json();
-      if (!signal?.aborted) setKeys(data.keys ?? []);
-    } catch {
-      if (!signal?.aborted) setLoadError(true);
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [endpoint]);
+  const loadKeys = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const response = await fetch(endpoint, { signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Failed");
+        const data = await response.json();
+        if (!signal?.aborted) setKeys(data.keys ?? []);
+      } catch {
+        if (!signal?.aborted) setLoadError(true);
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [endpoint],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -183,13 +190,22 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
   const createNamedKey = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canManage || busy || !newKeyName.trim()) return;
+    const fields = new FormData(event.currentTarget);
+    const expires = String(fields.get("expires") || "");
+    const tables = fields.getAll("tables");
     setBusy(true);
     setError(null);
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "create", name: newKeyName.trim(), keyType: newKeyType }),
+        body: JSON.stringify({
+          action: "create",
+          name: newKeyName.trim(),
+          keyType: newKeyType,
+          expiresAt: expires ? new Date(expires).toISOString() : undefined,
+          allowedTables: tables.length ? tables : undefined,
+        }),
       });
       if (!response.ok) throw new Error("Failed");
       const data = await response.json();
@@ -213,6 +229,8 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
       if (!response.ok) throw new Error("Failed");
       const data = await response.json();
       setKeys(data.keys ?? []);
+      setIssuedSecret(null);
+      setIssuedPublishable(null);
     } catch {
       setError(labels.actionError);
     } finally {
@@ -220,15 +238,19 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
     }
   };
 
-  const primaryPublishable = keys.find((item) => item.keyType === "publishable");
-  const primarySecret = keys.find((item) => item.keyType === "secret");
+  const primaryPublishable = keys.find(
+    (item) => item.keyType === "publishable" && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()),
+  );
+  const primarySecret = keys.find(
+    (item) => item.keyType === "secret" && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()),
+  );
   const publishableValue = primaryPublishable?.publicKey || issuedPublishable;
   const secretValue = issuedSecret || primarySecret?.keyPreview || null;
   const hasFullSecret = Boolean(issuedSecret);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
   const curlSample = `curl -H "x-api-key: ${publishableValue || "pos_pk_YOUR_KEY"}" "${origin}/api/v1/projects/${project.id}/tables"`;
-  const secretCurlSample = `curl -X POST -H "x-api-key: ${issuedSecret || "pos_sk_YOUR_SECRET_KEY"}" -H "Content-Type: application/json" -d '{"sql":"SELECT 1;"}' "${origin}/api/v1/projects/${project.id}/native-sql"`;
+  const secretCurlSample = `curl -X POST -H "x-api-key: pos_sk_YOUR_SECRET_KEY" -H "Content-Type: application/json" -d '{"sql":"SELECT 1;"}' "${origin}/api/v1/projects/${project.id}/native-sql"`;
 
   return (
     <section className="space-y-5">
@@ -242,14 +264,22 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
         </header>
       )}
 
-      {error && <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</p>}
+      {error && (
+        <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
+          {error}
+        </p>
+      )}
 
       {loading ? (
-        <p role="status" className="rounded-xl border border-cyber-border bg-cyber-dark p-4 text-sm text-slate-300">{labels.loading}</p>
+        <p role="status" className="rounded-xl border border-cyber-border bg-cyber-dark p-4 text-sm text-slate-300">
+          {labels.loading}
+        </p>
       ) : loadError ? (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
           <p role="alert">{labels.loadError}</p>
-          <button type="button" onClick={() => void loadKeys()} className="underline">{labels.retry}</button>
+          <button type="button" onClick={() => void loadKeys()} className="underline">
+            {labels.retry}
+          </button>
         </div>
       ) : (
         <>
@@ -301,14 +331,22 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                         onClick={() => setRevealedPublishable((v) => !v)}
                         className="grid size-8 shrink-0 place-items-center rounded text-slate-400 hover:bg-cyber-card hover:text-white"
                       >
-                        {revealedPublishable ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+                        {revealedPublishable ? (
+                          <EyeOff className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="size-3.5" aria-hidden="true" />
+                        )}
                       </button>
                       <button
                         type="button"
                         onClick={() => void copyValue("pk", publishableValue)}
                         className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-cyber-border bg-cyber-card px-2.5 text-xs font-medium text-slate-200 hover:text-white"
                       >
-                        {copiedId === "pk" ? <Check className="size-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                        {copiedId === "pk" ? (
+                          <Check className="size-3.5 text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Copy className="size-3.5" aria-hidden="true" />
+                        )}
                         <span>{copiedId === "pk" ? labels.copied : labels.copy}</span>
                       </button>
                     </>
@@ -367,14 +405,22 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                         onClick={() => setRevealedSecret((v) => !v)}
                         className="grid size-8 shrink-0 place-items-center rounded text-slate-400 hover:bg-cyber-card hover:text-white"
                       >
-                        {revealedSecret ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+                        {revealedSecret ? (
+                          <EyeOff className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="size-3.5" aria-hidden="true" />
+                        )}
                       </button>
                       <button
                         type="button"
                         onClick={() => void copyValue("sk", issuedSecret)}
                         className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-cyber-border bg-cyber-card px-2.5 text-xs font-medium text-slate-200 hover:text-white"
                       >
-                        {copiedId === "sk" ? <Check className="size-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                        {copiedId === "sk" ? (
+                          <Check className="size-3.5 text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Copy className="size-3.5" aria-hidden="true" />
+                        )}
                         <span>{copiedId === "sk" ? labels.copied : labels.copy}</span>
                       </button>
                     </>
@@ -415,11 +461,18 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                           onClick={() => void copyValue(snippet.id, snippet.code)}
                           className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
                         >
-                          {copiedId === snippet.id ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                          {copiedId === snippet.id ? (
+                            <Check className="size-3" aria-hidden="true" />
+                          ) : (
+                            <Copy className="size-3" aria-hidden="true" />
+                          )}
                           {copiedId === snippet.id ? labels.copied : labels.copy}
                         </button>
                       </div>
-                      <pre dir="ltr" className="overflow-x-auto rounded-lg border border-cyber-border bg-cyber-darker p-2.5 font-mono text-xs text-slate-300">
+                      <pre
+                        dir="ltr"
+                        className="overflow-x-auto rounded-lg border border-cyber-border bg-cyber-darker p-2.5 font-mono text-xs text-slate-300"
+                      >
                         {snippet.code}
                       </pre>
                     </div>
@@ -429,7 +482,10 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
 
               {/* Create Named Key + Active Keys Table */}
               {canManage && (
-                <form onSubmit={createNamedKey} className="flex flex-wrap items-end gap-3 rounded-xl border border-cyber-border bg-cyber-dark p-4">
+                <form
+                  onSubmit={createNamedKey}
+                  className="flex flex-wrap items-end gap-3 rounded-xl border border-cyber-border bg-cyber-dark p-4"
+                >
                   <label className="min-w-[12rem] flex-1 text-xs font-medium text-slate-300">
                     {labels.keyName}
                     <input
@@ -453,6 +509,18 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                       <option value="secret">{labels.secretOption}</option>
                     </select>
                   </label>
+                  <label className="text-xs">
+                    {lang === "ar" ? "تاريخ الانتهاء" : "Expires"}
+                    <input name="expires" type="datetime-local" className="block rounded bg-zinc-800 p-2" />
+                  </label>
+                  <fieldset className="text-xs">
+                    <legend>{lang === "ar" ? "تقييد الجداول (فارغ للكل)" : "Restrict tables (empty for all)"}</legend>
+                    {project.tables?.map((t) => (
+                      <label key={t.id} className="me-3">
+                        <input type="checkbox" name="tables" value={t.name} /> {t.name}
+                      </label>
+                    ))}
+                  </fieldset>
                   <button
                     type="submit"
                     disabled={busy || !newKeyName.trim()}
@@ -479,13 +547,16 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                     <tbody className="divide-y divide-cyber-border">
                       {keys.map((key) => (
                         <tr key={key.id} className="hover:bg-cyber-card/40">
-                          <td className="px-4 py-2.5 font-medium text-white"><bdi>{key.name}</bdi></td>
+                          <td className="px-4 py-2.5 font-medium text-white">
+                            <bdi>{key.name}</bdi>
+                            <small className="block text-zinc-400">
+                              {key.allowedTables} {key.expiresAt && new Date(key.expiresAt).toLocaleString()}
+                            </small>
+                          </td>
                           <td className="px-4 py-2.5">
                             <span
                               className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                                key.keyType === "secret"
-                                  ? "bg-rose-500/15 text-rose-300"
-                                  : "bg-sky-500/15 text-sky-300"
+                                key.keyType === "secret" ? "bg-rose-500/15 text-rose-300" : "bg-sky-500/15 text-sky-300"
                               }`}
                             >
                               {key.keyType}
@@ -496,7 +567,9 @@ export function ProjectApiKeysPanel({ lang, project, canManage, initialIssuedKey
                           </td>
                           <td className="px-4 py-2.5 text-xs text-slate-400">
                             {key.lastUsedAt
-                              ? new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" }).format(new Date(key.lastUsedAt))
+                              ? new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" }).format(
+                                  new Date(key.lastUsedAt),
+                                )
                               : labels.neverUsed}
                           </td>
                           {canManage && (

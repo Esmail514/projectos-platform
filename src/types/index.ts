@@ -12,6 +12,10 @@ export type Permission =
   | "view_monitoring";
 
 export interface User {
+  projectId?: string;
+  projectRole?: string;
+  keyType?: string;
+  allowedTables?: string[];
   id: string;
   email: string;
   name: string;
@@ -41,11 +45,17 @@ export interface ProjectApiKeyItem {
   keyPreview: string;
   publicKey?: string | null;
   isActive: boolean;
+  expiresAt?: string | null;
+  allowedTables?: string | null;
   lastUsedAt?: string | Date | null;
   createdAt: string | Date;
 }
 
 export interface Project {
+  environment?: string;
+  projectRole?: string;
+  projectPermissions?: Record<Permission, boolean>;
+  organization?: { id: string; name: string } | null;
   id: string;
   name: string;
   slug: string;
@@ -58,6 +68,7 @@ export interface Project {
 }
 
 export interface TableSchema {
+  publicRead?: boolean;
   id: string;
   projectId: string;
   name: string;
@@ -76,6 +87,7 @@ export interface ColumnSchema {
   displayName?: string | null;
   type: "string" | "number" | "boolean" | "datetime" | "json";
   isRequired: boolean;
+  reference?: string | null;
   isUnique?: boolean;
   defaultValue?: string | null;
 }
@@ -83,7 +95,7 @@ export interface ColumnSchema {
 export interface RecordRow {
   id: string;
   tableId: string;
-  data: Record<string, any>;
+  data: Record<string, unknown>;
   createdAt: string | Date;
   updatedAt: string | Date;
 }

@@ -10,12 +10,14 @@ interface Props {
   onSuccess: (user: User) => void;
 }
 
-const inputClass = "mt-1.5 block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2 text-base text-white sm:text-sm";
+const inputClass =
+  "mt-1.5 block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2 text-base text-white sm:text-sm";
 
 export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
   const t = translations[lang];
   const isArabic = lang === "ar";
   const [isLogin, setIsLogin] = useState(true);
+  const [otp, setOtp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<"credentials" | "request" | null>(null);
 
@@ -33,6 +35,7 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
         body: JSON.stringify(Object.fromEntries(form)),
       });
       if (!response.ok) {
+        if ((await response.json().catch(() => null))?.otpRequired) setOtp(true);
         setError(response.status === 401 ? "credentials" : "request");
         return;
       }
@@ -51,9 +54,17 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
       {registrationEnabled && (
         <div className="mb-5 flex gap-1 rounded-lg bg-cyber-card p-1">
           {[true, false].map((signIn) => (
-            <button key={String(signIn)} type="button" disabled={loading} aria-pressed={isLogin === signIn}
-              onClick={() => { setIsLogin(signIn); setError(null); }}
-              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${isLogin === signIn ? "bg-sky-700 text-white" : "text-slate-300 hover:text-white"}`}>
+            <button
+              key={String(signIn)}
+              type="button"
+              disabled={loading}
+              aria-pressed={isLogin === signIn}
+              onClick={() => {
+                setIsLogin(signIn);
+                setError(null);
+              }}
+              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${isLogin === signIn ? "bg-sky-700 text-white" : "text-slate-300 hover:text-white"}`}
+            >
               {signIn ? t.signIn : t.signUp}
             </button>
           ))}
@@ -62,24 +73,66 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
 
       <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading}>
         {!isLogin && (
-          <label className="block text-sm font-medium text-slate-200">{t.name}
+          <label className="block text-sm font-medium text-slate-200">
+            {t.name}
             <input type="text" name="name" autoComplete="name" required maxLength={160} className={inputClass} />
           </label>
         )}
-        <label className="block text-sm font-medium text-slate-200">{t.email}
-          <input type="email" name="email" autoComplete={isLogin ? "username" : "email"} dir="ltr" required maxLength={254} className={inputClass} />
+        <label className="block text-sm font-medium text-slate-200">
+          {t.email}
+          <input
+            type="email"
+            name="email"
+            autoComplete={isLogin ? "username" : "email"}
+            dir="ltr"
+            required
+            maxLength={254}
+            className={inputClass}
+          />
         </label>
-        <label className="block text-sm font-medium text-slate-200">{t.password}
-          <input key={String(isLogin)} type="password" name="password" autoComplete={isLogin ? "current-password" : "new-password"} dir="ltr"
-            required minLength={isLogin ? undefined : 8} maxLength={256} className={inputClass} />
+        <label className="block text-sm font-medium text-slate-200">
+          {t.password}
+          <input
+            key={String(isLogin)}
+            type="password"
+            name="password"
+            autoComplete={isLogin ? "current-password" : "new-password"}
+            dir="ltr"
+            required
+            minLength={isLogin ? undefined : 8}
+            maxLength={256}
+            className={inputClass}
+          />
         </label>
+        {otp && isLogin && (
+          <label className="block text-sm">
+            {isArabic ? "رمز المصادقة" : "Authenticator code"}
+            <input
+              name="otp"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              required
+              className={inputClass}
+            />
+          </label>
+        )}
         {error && (
           <p role="alert" className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">
-            {error === "credentials" ? (isArabic ? "تحقق من البريد الإلكتروني وكلمة المرور." : "Check your email and password.")
-              : (isArabic ? "تعذّر إكمال الطلب. تحقق من البيانات وحاول مرة أخرى." : "Could not complete the request. Check the details and try again.")}
+            {error === "credentials"
+              ? isArabic
+                ? "تحقق من البريد الإلكتروني وكلمة المرور."
+                : "Check your email and password."
+              : isArabic
+                ? "تعذّر إكمال الطلب. تحقق من البيانات وحاول مرة أخرى."
+                : "Could not complete the request. Check the details and try again."}
           </p>
         )}
-        <button type="submit" disabled={loading} className="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60">
+        <button
+          type="submit"
+          disabled={loading}
+          className="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
+        >
           {loading ? (isArabic ? "جاري المعالجة…" : "Submitting…") : isLogin ? t.signIn : t.signUp}
         </button>
       </form>

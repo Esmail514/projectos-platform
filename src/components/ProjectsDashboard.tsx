@@ -95,10 +95,15 @@ const engines = [
 
 const PAGE_SIZE = 5;
 const FAVORITES_STORAGE_KEY = "projectos-favorite-projects";
-const controlClass = "mt-1 w-full rounded-xl border border-white/[0.1] bg-[#1A1A1A] px-3.5 py-2.5 text-base text-white sm:text-sm";
+const controlClass =
+  "mt-1 w-full rounded-xl border border-white/[0.1] bg-[#1A1A1A] px-3.5 py-2.5 text-base text-white sm:text-sm";
 
 function toSlug(value: string) {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 export function ProjectsDashboard({
@@ -141,9 +146,7 @@ export function ProjectsDashboard({
 
   const toggleFavorite = (projectId: string) => {
     setFavorites((previous) => {
-      const next = previous.includes(projectId)
-        ? previous.filter((id) => id !== projectId)
-        : [projectId, ...previous];
+      const next = previous.includes(projectId) ? previous.filter((id) => id !== projectId) : [projectId, ...previous];
       try {
         localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -166,7 +169,7 @@ export function ProjectsDashboard({
       if (statusFilter !== "all" && project.status !== statusFilter) return false;
       if (!query) return true;
       return [project.name, project.slug, project.description].some((value) =>
-        value?.toLocaleLowerCase(lang).includes(query)
+        value?.toLocaleLowerCase(lang).includes(query),
       );
     });
     return [...filtered].sort((a, b) => {
@@ -181,8 +184,12 @@ export function ProjectsDashboard({
   const pageStart = safePage * PAGE_SIZE;
   const pageItems = visibleProjects.slice(pageStart, pageStart + PAGE_SIZE);
 
+  const [samples, setSamples] = useState(false);
+  const [store, setStore] = useState(false);
   const openCreateModal = (preset?: { name: string; slug: string; description: string; dbType: string }) => {
     setError(null);
+    setStore(Boolean(preset));
+    setSamples(false);
     if (preset) {
       setName(preset.name);
       setSlugOverride(preset.slug);
@@ -207,7 +214,14 @@ export function ProjectsDashboard({
       const response = await fetch("/api/v1/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), slug, description: description.trim(), dbType }),
+        body: JSON.stringify({
+          name: name.trim(),
+          slug,
+          description: description.trim(),
+          dbType,
+          samples: store && samples,
+          template: store ? "store" : undefined,
+        }),
       });
       if (!response.ok) {
         if (response.status === 401) setError(t.loginRequired);
@@ -250,7 +264,9 @@ export function ProjectsDashboard({
     <div className="mx-auto w-full max-w-5xl space-y-10 pb-12 pt-6 sm:pt-12">
       <header className="space-y-1.5">
         <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
-          <span className="bg-gradient-to-r from-amber-300 to-amber-500 bg-clip-text text-transparent">{labels.hello} </span>
+          <span className="bg-gradient-to-r from-amber-300 to-amber-500 bg-clip-text text-transparent">
+            {labels.hello}{" "}
+          </span>
           <span className="bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 bg-clip-text text-transparent">
             <bdi>{firstName}</bdi>
           </span>
@@ -297,9 +313,10 @@ export function ProjectsDashboard({
                     openCreateModal({
                       name: lang === "ar" ? "متجر إلكتروني" : "Storefront API",
                       slug: `storefront-${Math.random().toString(36).slice(2, 6)}`,
-                      description: lang === "ar"
-                        ? "كتالوج المنتجات والطلبات مع واجهات REST وقاعدة SQLite معزولة"
-                        : "Products & orders workspace with auto-generated REST APIs and isolated SQLite",
+                      description:
+                        lang === "ar"
+                          ? "كتالوج المنتجات والطلبات مع واجهات REST وقاعدة SQLite معزولة"
+                          : "Products & orders workspace with auto-generated REST APIs and isolated SQLite",
                       dbType: "sqlite",
                     })
                   }
@@ -310,7 +327,9 @@ export function ProjectsDashboard({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-white">{labels.templateEcommerceTitle}</span>
-                    <span className="mt-1 block text-xs leading-relaxed text-zinc-400">{labels.templateEcommerceDesc}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-zinc-400">
+                      {labels.templateEcommerceDesc}
+                    </span>
                   </span>
                 </button>
               )}
@@ -367,6 +386,7 @@ export function ProjectsDashboard({
                 <option value="all">{labels.filterAll}</option>
                 <option value="active">{labels.filterActive}</option>
                 <option value="paused">{labels.filterPaused}</option>
+                <option value="archived">{lang === "ar" ? "المؤرشفة" : "Archived"}</option>
               </select>
               <span className="text-xs tabular-nums text-zinc-400">
                 {visibleProjects.length} {lang === "ar" ? "مشروع" : "projects"}
@@ -376,14 +396,21 @@ export function ProjectsDashboard({
             {projectsError && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
                 <p role="alert">{projectsError}</p>
-                <button type="button" onClick={onRefresh} className="min-h-9 rounded-lg px-3 font-semibold hover:bg-rose-500/10">
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="min-h-9 rounded-lg px-3 font-semibold hover:bg-rose-500/10"
+                >
                   {labels.retry}
                 </button>
               </div>
             )}
 
             {projectsLoading && projects.length === 0 ? (
-              <p role="status" className="rounded-xl border border-white/[0.06] bg-[#141414] p-6 text-center text-sm text-zinc-300">
+              <p
+                role="status"
+                className="rounded-xl border border-white/[0.06] bg-[#141414] p-6 text-center text-sm text-zinc-300"
+              >
                 {labels.loading}
               </p>
             ) : pageItems.length > 0 ? (
@@ -402,7 +429,10 @@ export function ProjectsDashboard({
                             <Flame className="size-5" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-sky-400 group-hover:text-sky-300" dir="auto">
+                            <span
+                              className="block truncate text-sm font-medium text-sky-400 group-hover:text-sky-300"
+                              dir="auto"
+                            >
                               {project.name}
                             </span>
                             <span className="block truncate font-mono text-xs text-zinc-400" dir="ltr">
@@ -417,24 +447,33 @@ export function ProjectsDashboard({
                           aria-pressed={starred}
                           className="grid size-9 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-amber-400"
                         >
-                          <Star className={`size-4 ${starred ? "fill-amber-400 text-amber-400" : ""}`} aria-hidden="true" />
+                          <Star
+                            className={`size-4 ${starred ? "fill-amber-400 text-amber-400" : ""}`}
+                            aria-hidden="true"
+                          />
                         </button>
                       </div>
                     </li>
                   );
                 })}
               </ul>
-            ) : !projectsError && (
-              <p role="status" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/[0.1] bg-[#141414] p-8 text-center text-sm text-zinc-400">
-                <FolderGit2 className="h-7 w-7 text-zinc-500" aria-hidden="true" />
-                {query ? labels.noMatches : labels.noProjects}
-              </p>
+            ) : (
+              !projectsError && (
+                <p
+                  role="status"
+                  className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/[0.1] bg-[#141414] p-8 text-center text-sm text-zinc-400"
+                >
+                  <FolderGit2 className="h-7 w-7 text-zinc-500" aria-hidden="true" />
+                  {query ? labels.noMatches : labels.noProjects}
+                </p>
+              )
             )}
 
             {visibleProjects.length > 0 && (
               <div className="mt-4 flex items-center justify-end gap-4 pt-1 text-xs tabular-nums text-zinc-400">
                 <span>
-                  {pageStart + 1} – {Math.min(pageStart + PAGE_SIZE, visibleProjects.length)} {labels.of} {visibleProjects.length}
+                  {pageStart + 1} – {Math.min(pageStart + PAGE_SIZE, visibleProjects.length)} {labels.of}{" "}
+                  {visibleProjects.length}
                 </span>
                 <div className="flex items-center gap-1">
                   <button
@@ -463,11 +502,19 @@ export function ProjectsDashboard({
       </div>
 
       {showCreateModal && canCreateProject && (
-        <Modal title={t.createProject} closeLabel={labels.close} onClose={() => { if (!saving) setShowCreateModal(false); }}>
+        <Modal
+          title={t.createProject}
+          closeLabel={labels.close}
+          onClose={() => {
+            if (!saving) setShowCreateModal(false);
+          }}
+        >
           <form onSubmit={handleCreate}>
             <fieldset disabled={saving} className="min-w-0 space-y-4">
               <div>
-                <label htmlFor={`${formId}-name`} className="text-sm font-medium text-slate-200">{t.projectName}</label>
+                <label htmlFor={`${formId}-name`} className="text-sm font-medium text-slate-200">
+                  {t.projectName}
+                </label>
                 <input
                   id={`${formId}-name`}
                   type="text"
@@ -480,7 +527,9 @@ export function ProjectsDashboard({
               </div>
 
               <div>
-                <label htmlFor={`${formId}-slug`} className="text-sm font-medium text-slate-200">{t.projectSlug}</label>
+                <label htmlFor={`${formId}-slug`} className="text-sm font-medium text-slate-200">
+                  {t.projectSlug}
+                </label>
                 <input
                   id={`${formId}-slug`}
                   type="text"
@@ -494,11 +543,15 @@ export function ProjectsDashboard({
                   onChange={(event) => setSlugOverride(event.target.value)}
                   className={`${controlClass} font-mono`}
                 />
-                <p id={`${formId}-slug-help`} className="mt-1 text-xs text-zinc-400">{labels.slugHelp}</p>
+                <p id={`${formId}-slug-help`} className="mt-1 text-xs text-zinc-400">
+                  {labels.slugHelp}
+                </p>
               </div>
 
               <div>
-                <label htmlFor={`${formId}-engine`} className="text-sm font-medium text-slate-200">{labels.engine}</label>
+                <label htmlFor={`${formId}-engine`} className="text-sm font-medium text-slate-200">
+                  {labels.engine}
+                </label>
                 <select
                   id={`${formId}-engine`}
                   value={dbType}
@@ -506,13 +559,33 @@ export function ProjectsDashboard({
                   aria-describedby={`${formId}-engine-help`}
                   className={controlClass}
                 >
-                  {engines.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                  {engines.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
-                <p id={`${formId}-engine-help`} className="mt-1 text-xs text-zinc-400">{labels.engineHelp}</p>
+                <p id={`${formId}-engine-help`} className="mt-1 text-xs text-zinc-400">
+                  {labels.engineHelp}
+                </p>
               </div>
 
               <div>
-                <label htmlFor={`${formId}-description`} className="text-sm font-medium text-slate-200">{t.projectDescription}</label>
+                {store && (
+                  <section className="mb-4 space-y-2 rounded-lg border border-emerald-500/30 p-3 text-sm text-slate-200">
+                    <strong>{lang === "ar" ? "معاينة جداول المتجر" : "Store table preview"}</strong>
+                    <p dir="ltr">products · title, price, stock</p>
+                    <p dir="ltr">orders · product_id → products.id, quantity, status</p>
+                    <p>{lang === "ar" ? "القراءة العامة مغلقة افتراضيًا." : "Public reads are disabled by default."}</p>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={samples} onChange={(e) => setSamples(e.target.checked)} />
+                      {lang === "ar" ? "إضافة منتج وطلب تجريبيين" : "Include a sample product and order"}
+                    </label>
+                  </section>
+                )}
+                <label htmlFor={`${formId}-description`} className="text-sm font-medium text-slate-200">
+                  {t.projectDescription}
+                </label>
                 <textarea
                   id={`${formId}-description`}
                   rows={2}
@@ -523,10 +596,28 @@ export function ProjectsDashboard({
                 />
               </div>
 
-              {error && <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]">{error}</p>}
+              {error && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]"
+                >
+                  {error}
+                </p>
+              )}
               <div className="flex flex-wrap justify-end gap-2 border-t border-white/[0.08] pt-4">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-zinc-300 hover:bg-white/[0.06]">{t.cancel}</button>
-                <button type="submit" className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60">{saving ? labels.saving : t.create}</button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="min-h-11 rounded-lg px-4 text-sm font-semibold text-zinc-300 hover:bg-white/[0.06]"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  {saving ? labels.saving : t.create}
+                </button>
               </div>
             </fieldset>
           </form>

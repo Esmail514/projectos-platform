@@ -1,3 +1,4 @@
+import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { hashPassword, createSession, generateApiKey, getUserPermissions, isSelfSignupEnabled } from "@/lib/auth";
@@ -9,12 +10,20 @@ export async function POST(req: NextRequest) {
     }
     const { email, name, password } = await req.json();
 
-    if (typeof email !== "string" || !email.trim() || email.length > 254 ||
-      typeof name !== "string" || !name.trim() || name.length > 160 ||
-      typeof password !== "string" || password.length < 8 || password.length > 256) {
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      email.length > 254 ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      name.length > 160 ||
+      typeof password !== "string" ||
+      password.length < 8 ||
+      password.length > 256
+    ) {
       return NextResponse.json(
         { success: false, error: "A name, email, and password of 8–256 characters are required" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -24,19 +33,17 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return NextResponse.json(
-        { success: false, error: "User with this email already exists" },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, error: "User with this email already exists" }, { status: 400 });
     }
 
+    const apiKey = generateApiKey();
     const user = await prisma.user.create({
       data: {
         email: normalizedEmail,
         name: name.trim(),
         passwordHash: await hashPassword(password),
         role: "VIEWER",
-        apiKey: generateApiKey(),
+        apiKey: digest(apiKey),
       },
     });
 
@@ -51,12 +58,12 @@ export async function POST(req: NextRequest) {
           email: user.email,
           name: user.name,
           role: user.role,
-          apiKey: user.apiKey,
+          apiKey,
           permissions,
         },
         token: session.token,
       },
-      { status: 201 }
+      { status: 201 },
     );
 
     response.cookies.set("projectos_session", session.token, {
@@ -68,7 +75,7 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Account service unavailable" }, { status: 500 });
   }
 }

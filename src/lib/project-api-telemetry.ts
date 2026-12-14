@@ -10,7 +10,12 @@ export async function trackProjectResponse(req: NextRequest, handler: () => Prom
   after(async () => {
     try {
       await prisma.telemetryEvent.create({
-        data: { path: req.nextUrl.pathname, method: req.method, statusCode: response.status, durationMs },
+        data: {
+          path: req.nextUrl.pathname.replace(/^\/api\/v1\/native\/([^/]+)\//, "/api/v1/projects/$1/native/"),
+          method: req.method,
+          statusCode: response.status,
+          durationMs,
+        },
       });
     } catch {
       console.warn("Could not record API telemetry");

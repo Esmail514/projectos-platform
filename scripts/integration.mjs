@@ -1,0 +1,286 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID, randomBytes } from "node:crypto";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { createServer } from "node:http";
+import assert from "node:assert/strict";
+import { TOTP } from "otpauth";
+import next from "next";
+const dir = mkdtempSync(join(tmpdir(), "projectos-integration-"));
+const password = randomUUID(),
+  email = "admin@example.test";
+Object.assign(process.env, {
+  DATABASE_URL: "file:" + join(dir, "test.db"),
+  PROJECTOS_DATABASE_DIR: join(dir, "native"),
+  PROJECTOS_BACKUP_DIR: join(dir, "snapshots"),
+  PROJECTOS_MASTER_KEY: randomBytes(32).toString("hex"),
+  PROJECTOS_ALLOW_SELF_SIGNUP: "false",
+  PROJECTOS_SMTP_URL: "",
+  PROJECTOS_SMTP_FROM: "",
+  PROJECTOS_PUBLIC_URL: "",
+  PROJECTOS_ADMIN_EMAIL: email,
+  PROJECTOS_ADMIN_PASSWORD: password,
+  PROJECTOS_TEST_ADMIN_EMAIL: email,
+  PROJECTOS_TEST_ADMIN_PASSWORD: password,
+  PROJECTOS_CONNECTIONS: "[]",
+  PROJECTOS_AI_URL: "",
+  NODE_ENV: "production",
+  NEXT_TELEMETRY_DISABLED: "1",
+});
+const run = (file, ...args) => execFileSync(process.execPath, [file, ...args], { stdio: "inherit" });
+const app = next({ dev: false, hostname: "127.0.0.1" });
+const server = createServer(app.getRequestHandler());
+const mock = createServer((req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  if (req.url === "/model")
+    return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(["Draft one", "Draft two"]) } }] }));
+  res.end(JSON.stringify([{ id: 1, name: "Only test", token: "not-returned" }]));
+});
+const listen = async (s) => {
+  await new Promise((resolve) => s.listen(0, "127.0.0.1", resolve));
+  return "http://127.0.0.1:" + s.address().port;
+};
+let base,
+  access = {},
+  requests = 0;
+async function call(path, body, expected = 200, headers = access, method = body === undefined ? "GET" : "POST") {
+  const file = body instanceof FormData;
+  const res = await fetch(base + "/api/v1" + path, {
+    method,
+    headers: { ...headers, ...(file ? {} : { "Content-Type": "application/json" }) },
+    body: file ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(60000),
+  });
+  const result = res.headers.get("content-type")?.includes("application/json")
+    ? await res.json()
+    : Buffer.from(await res.arrayBuffer());
+  assert.equal(
+    res.status,
+    expected,
+    method + " " + path + " returned " + res.status + " expected " + expected + " " + (result?.error ?? ""),
+  );
+  requests++;
+  return result;
+}
+async function test() {
+  run("node_modules/prisma/build/index.js", "db", "push", "--skip-generate");
+  run("prisma/seed.js");
+  run("seed-users.js");
+  await app.prepare();
+  base = await listen(server);
+  process.env.PROJECTOS_TEST_BASE_URL = base;
+  const { stdout } = await promisify(execFile)(process.execPath, ["test-auth-rbac.js"], { timeout: 100000 });
+  console.log(stdout);
+  const login = await call("/auth/login", { email, password });
+  access = { authorization: "Bearer " + login.token };
+  const create = (slug) => call("/projects", { name: slug, slug, template: "store" }, 201);
+  const a = await create("sample"),
+    b = await create("other");
+  const id = a.project.id,
+    root = "/projects/" + id,
+    ws = "/workspaces/" + id,
+    items = root + "/products";
+  const pub = { "x-api-key": a.issuedKeys.publishable };
+  const priv = { "x-api-key": a.issuedKeys.secret };
+  const source = { projectId: id, name: "test", type: "github", url: await listen(mock) };
+  process.env.PROJECTOS_CONNECTIONS = JSON.stringify([source, { ...source, name: "hook", type: "webhook" }]);
+  assert.equal((await call(root + "/tables")).tables.length, 2);
+  await call(items, undefined, 404, pub);
+  await call(ws + "/schema", { action: "visibility", table: "products", publicRead: true });
+  await call(items, undefined, 200, pub);
+  await call("/projects/" + b.project.id + "/tables", undefined, 401, pub);
+  const keys = root + "/api-keys";
+  const policy = { name: "Products", keyType: "secret", allowedTables: ["products"] };
+  await call(keys, { ...policy, expiresAt: "2001-01-01" }, 400);
+  const issued = await call(keys, { ...policy, expiresAt: new Date(Date.now() + 3600000).toISOString() }, 201);
+  const scoped = { "x-api-key": issued.issuedKey.rawKey };
+  await call(items, undefined, 200, scoped);
+  await call(root + "/orders", undefined, 404, scoped);
+  const rotated = await call(keys, { action: "rotate", keyId: issued.key.id, keyType: "secret" });
+  const replacement = { "x-api-key": rotated.issuedKey.rawKey };
+  await call(items, undefined, 401, scoped);
+  await call(items, undefined, 200, replacement);
+  await call(root + "/orders", undefined, 404, replacement);
+  await call(keys + "?id=" + issued.key.id, undefined, 200, access, "DELETE");
+  await call(items, undefined, 401, replacement);
+  await call(items, { title: "Test", price: "wrong" }, 400);
+  await call(items, { title: "Test", price: 2, other: true }, 400);
+  const row = (await call(items, { title: "A", price: 10 }, 201, priv)).data;
+  assert.equal(row.stock, 0);
+  const updated = await call(
+    items + "?id=" + row.id,
+    { price: 22 },
+    200,
+    { ...access, "If-Match": row.updatedAt },
+    "PATCH",
+  );
+  assert.equal(updated.data.price, 22);
+  await call(items + "?id=" + row.id, { price: 1 }, 409, { ...access, "If-Match": row.updatedAt }, "PATCH");
+  await call(ws + "/schema", {
+    action: "column",
+    table: "products",
+    name: "title",
+    type: "string",
+    required: true,
+    unique: true,
+  });
+  await call(items, { price: 3, title: "A" }, 409);
+  await call(
+    items,
+    [
+      { price: 2, title: "B" },
+      { price: 4, title: "A" },
+    ],
+    409,
+  );
+  assert.equal((await call(items)).total, 1);
+  await call(items + "?preview=true", [{ price: 2, title: "B" }]);
+  await call(items, [{ price: 2, title: "B" }], 201);
+  assert.equal((await call(items + "?sort=price&dir=asc")).data[0].title, "B");
+  assert.equal((await call(items + "?filter=title&value=A")).total, 1);
+  await call(root + "/orders", { quantity: 1, product_id: row.id }, 201);
+  await call(items + "?id=" + row.id, undefined, 409, access, "DELETE");
+  await call(root + "/native-sql", {
+    sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, hidden TEXT); INSERT INTO notes VALUES(1,'sample','private');",
+  });
+  await call(root + "/sql-pages", { slot: 1, engine: "native", query: "SELECT * FROM notes" }, 201);
+  const native = "/native/" + id + "/notes";
+  await call(ws + "/schema", {
+    action: "publish",
+    name: "notes",
+    columns: ["id", "title"],
+    methods: ["GET", "POST", "DELETE", "PATCH"],
+    publicRead: true,
+  });
+  const notes = await call(native, undefined, 200, pub);
+  assert.deepEqual(notes.data, [{ id: 1, title: "sample" }]);
+  await call(native, { title: "Test" }, 201);
+  await call(native + "?id=2", { title: "Changed" }, 200, access, "PATCH");
+  await call(native + "?id=2", undefined, 200, access, "DELETE");
+  assert.ok((await call("/docs?projectId=" + id)).paths["/api/v1" + native]);
+  const image = new FormData();
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  image.append("image", new Blob([bytes], { type: "image/png" }), "pixel.png");
+  const photo = await call(root + "/db-images", image, 201);
+  assert.equal((await call(root + "/db-images")).total, 1);
+  const file = new FormData();
+  file.append("folder", "docs");
+  file.append("file", new Blob(["hello"]), "test.txt");
+  const upload = await call(ws + "/file", file, 201);
+  assert.equal((await call(ws + "/file?id=" + upload.id)).toString(), "hello");
+  await call(ws + "/secret", { name: "SAMPLE", secret: "content-never-visible" });
+  assert.ok(!JSON.stringify(await call(ws + "/secret")).includes("content-never-visible"));
+  await call(ws + "/function", { name: "total", body: "return input.a+input.b" });
+  assert.equal((await call("/functions/" + id + "/total", { a: 2, b: 3 })).result, 5);
+  const appRoot = "/apps/" + id;
+  const creds = { email: "app@example.test", password: randomUUID() };
+  await call(appRoot + "/register", creds, 403, pub);
+  await call(ws + "/users", { action: "registration", enabled: true });
+  const registered = await call(appRoot + "/register", creds, 201, pub);
+  const appToken = { authorization: "Bearer " + registered.token };
+  assert.equal((await call(appRoot + "/me", undefined, 200, appToken)).email, creds.email);
+  await call("/projects", undefined, 401, appToken);
+  await call(appRoot + "/logout", {}, 200, appToken);
+  await call(appRoot + "/me", undefined, 401, appToken);
+  const cohort = { account: "demo", format: "text", channel: "social", paid: false };
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    ...cohort,
+    topic: i < 3 ? "alpha" : "beta",
+    externalId: String(i),
+    body: "Post " + i,
+    publishedAt: "2024-01-0" + (i + 1),
+    hours: 24,
+    impressions: 100,
+    clicks: i < 3 ? 10 : 1,
+  }));
+  for (let i = 0; i < 2; i++) await call(ws + "/posts", { action: "import", rows, preview: false });
+  assert.equal((await call(ws + "/posts")).count, 6);
+  const study = await call(ws + "/posts", { action: "insights", ...cohort, goal: "clicks", hours: 24 });
+  assert.equal(study.ranking[0].topic, "alpha");
+  await call(ws + "/posts", {
+    action: "feedback",
+    ...cohort,
+    text: "edit",
+    original: study.variants[0],
+    accepted: true,
+  });
+  process.env.PROJECTOS_AI_URL = source.url + "/model";
+  process.env.PROJECTOS_AI_MODEL = "mock";
+  process.env.PROJECTOS_AI_TOKEN = "";
+  const generated = await call(ws + "/posts", { action: "insights", ...cohort, remote: true });
+  assert.deepEqual(generated.variants, ["Draft one", "Draft two"]);
+  const nextStudy = await call(ws + "/posts", { action: "insights", ...cohort });
+  assert.equal(nextStudy.accepted, 1);
+  assert.ok(!nextStudy.variants.includes(study.variants[0]));
+  await call(ws + "/incident", { name: "sync", cause: "timeout", solution: "retry" });
+  assert.equal((await call(ws + "/assistant", { question: "timeout" })).answer, "retry");
+  const synced = await call(ws + "/connections", { name: "test" });
+  assert.deepEqual(synced.rows, [{ name: "Only test", id: 1 }]);
+  await call(ws + "/jobs", { kind: "report", name: "weekly" });
+  await call(ws + "/jobs", { kind: "webhook", name: "deliver", target: "hook" });
+  await call(ws + "/jobs", { kind: "backup", name: "nightly", cron: "0 1 * * *" });
+  await promisify(execFile)(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/worker.ts", "--once"]);
+  const jobs = await call(ws + "/jobs");
+  assert.equal(jobs.reports.length, 1);
+  assert.equal(JSON.parse(jobs.tasks.find((t) => t.name === "deliver").result).ok, true);
+  const copy = await call(ws + "/backups", { action: "create" });
+  assert.equal((await call(ws + "/backups", { action: "verify", id: copy.id })).records, 3);
+  const restored = await call(
+    ws + "/backups",
+    { action: "restore", id: copy.id, environment: "staging", slug: "restored" },
+    201,
+  );
+  const restoredId = restored.project.id,
+    rr = "/projects/" + restoredId;
+  assert.notEqual(restored.issuedKeys.secret, a.issuedKeys.secret);
+  const newPub = { "x-api-key": restored.issuedKeys.publishable };
+  await call(rr + "/products", undefined, 404, newPub);
+  await call("/native/" + restoredId + "/notes", undefined, 403, newPub);
+  assert.equal((await call(rr + "/products")).total, 2);
+  const order = (await call(rr + "/orders")).data[0];
+  assert.equal((await call(rr + "/products?id=" + order.product_id)).data.title, "A");
+  assert.equal((await call(rr + "/sql-pages")).pages[0].engine, "native");
+  assert.deepEqual(await call(rr + "/db-images?id=" + photo.id), bytes);
+  assert.equal((await call("/native/" + restoredId + "/notes")).data[0].title, "sample");
+  assert.equal((await call("/workspaces/" + restoredId + "/posts")).count, 6);
+  assert.equal((await call("/projects/" + b.project.id + "/products")).total, 0);
+  await call(ws + "/project", { name: "sample", status: "paused", environment: "development" });
+  await call(items, undefined, 403);
+  await call(ws + "/project", { name: "sample", status: "active", environment: "development" });
+  const stats = await call("/monitoring/vitals?period=24h&projectId=" + id);
+  assert.equal(stats.points.length, 20);
+  assert.ok(stats.points.some((p) => p.requests > 0));
+  const demo = await call("/projects", { name: "Demo", slug: "demo-optional", template: "store", samples: true }, 201);
+  const demoPath = "/projects/" + demo.project.id;
+  assert.equal((await call(demoPath + "/orders")).data[0].product_id, (await call(demoPath + "/products")).data[0].id);
+  const setup = await call("/account", { action: "setup", password });
+  const totp = new TOTP({ secret: setup.secret });
+  if (Date.now() % 30000 > 26000) await new Promise((r) => setTimeout(r, 4100));
+  const previous = totp.generate({ timestamp: Date.now() - 30000 });
+  await call("/account", { action: "enable", password, otp: previous });
+  await call("/auth/login", { email, password, otp: previous }, 401, {});
+  await call("/auth/login", { email, password }, 401, {});
+  const mfa = await call("/auth/login", { email, password, otp: totp.generate() }, 200, {});
+  assert.ok(mfa.token);
+  await call("/account", { action: "disable", password, otp: totp.generate({ timestamp: Date.now() + 30000 }) });
+  console.log(requests + " additional API requests verified.");
+}
+try {
+  await test();
+} catch (e) {
+  console.error(e.message, e.stdout ?? "", e.stderr ?? "", e.stack?.split("\n").slice(-6).join("\n"));
+  process.exitCode = 1;
+} finally {
+  for (const s of [server, mock]) {
+    s.close();
+    s.closeAllConnections();
+  }
+  await app.close();
+  rmSync(dir, { recursive: true, force: true });
+  process.exit(process.exitCode ?? 0);
+}

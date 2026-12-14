@@ -1,3 +1,4 @@
+import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -24,11 +25,14 @@ export async function PATCH(req: NextRequest, { params }: Context) {
       return NextResponse.json({ success: false, error: "User changes must be a JSON object" }, { status: 400 });
     }
     const { name, role, permissions, isActive, password, resetApiKey } = patch;
-    if ((name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 160)) ||
-      (role !== undefined && !isUserRole(role)) || (permissions != null && !isPermissionOverrides(permissions)) ||
+    if (
+      (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 160)) ||
+      (role !== undefined && !isUserRole(role)) ||
+      (permissions != null && !isPermissionOverrides(permissions)) ||
       (isActive !== undefined && typeof isActive !== "boolean") ||
       (password !== undefined && (typeof password !== "string" || password.length < 8 || password.length > 256)) ||
-      (resetApiKey !== undefined && typeof resetApiKey !== "boolean")) {
+      (resetApiKey !== undefined && typeof resetApiKey !== "boolean")
+    ) {
       return NextResponse.json({ success: false, error: "Invalid user changes" }, { status: 400 });
     }
 
@@ -38,9 +42,14 @@ export async function PATCH(req: NextRequest, { params }: Context) {
     const selfRotation = auth.user.id === id && resetApiKey === true && Object.keys(patch).length === 1;
     const nextRole = role ?? target.role;
     const nextPermissions = permissions === undefined ? target.permissions : permissions;
-    if (!selfRotation && (!canManageUser(auth.user, target) ||
-      !canManageUser(auth.user, { role: nextRole, permissions: nextPermissions }))) {
-      return NextResponse.json({ success: false, error: "You cannot manage this role or permissions" }, { status: 403 });
+    if (
+      !selfRotation &&
+      (!canManageUser(auth.user, target) || !canManageUser(auth.user, { role: nextRole, permissions: nextPermissions }))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "You cannot manage this role or permissions" },
+        { status: 403 },
+      );
     }
 
     const passwordHash = password === undefined ? undefined : await hashPassword(password);
@@ -52,9 +61,14 @@ export async function PATCH(req: NextRequest, { params }: Context) {
         return NextResponse.json({ success: false, error: "The user changed. Reload and try again" }, { status: 409 });
       }
       if (current.role === "SUPER_ADMIN" && current.isActive && (nextRole !== "SUPER_ADMIN" || isActive === false)) {
-        const otherAdmins = await transaction.user.count({ where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } } });
+        const otherAdmins = await transaction.user.count({
+          where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } },
+        });
         if (!otherAdmins) {
-          return NextResponse.json({ success: false, error: "At least one active Super Admin is required" }, { status: 409 });
+          return NextResponse.json(
+            { success: false, error: "At least one active Super Admin is required" },
+            { status: 409 },
+          );
         }
       }
 
@@ -63,10 +77,11 @@ export async function PATCH(req: NextRequest, { params }: Context) {
         data: {
           name: name?.trim(),
           role,
-          permissions: permissions === undefined ? undefined : permissions === null ? null : JSON.stringify(permissions),
+          permissions:
+            permissions === undefined ? undefined : permissions === null ? null : JSON.stringify(permissions),
           isActive,
           passwordHash,
-          apiKey,
+          apiKey: apiKey ? digest(apiKey) : undefined,
         },
       });
       if (passwordHash || isActive === false) await transaction.session.deleteMany({ where: { userId: id } });
@@ -113,12 +128,20 @@ export async function DELETE(req: NextRequest, { params }: Context) {
       const target = await transaction.user.findUnique({ where: { id } });
       if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
       if (!canManageUser(auth.user, target)) {
-        return NextResponse.json({ success: false, error: "You cannot manage this role or permissions" }, { status: 403 });
+        return NextResponse.json(
+          { success: false, error: "You cannot manage this role or permissions" },
+          { status: 403 },
+        );
       }
       if (target.role === "SUPER_ADMIN" && target.isActive) {
-        const otherAdmins = await transaction.user.count({ where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } } });
+        const otherAdmins = await transaction.user.count({
+          where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } },
+        });
         if (!otherAdmins) {
-          return NextResponse.json({ success: false, error: "At least one active Super Admin is required" }, { status: 409 });
+          return NextResponse.json(
+            { success: false, error: "At least one active Super Admin is required" },
+            { status: 409 },
+          );
         }
       }
       await transaction.user.delete({ where: { id } });

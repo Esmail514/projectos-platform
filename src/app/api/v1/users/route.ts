@@ -1,3 +1,4 @@
+import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -49,16 +50,37 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const { email, name, password, role = "DEVELOPER", permissions, isActive = true } = body ?? {};
-    if (typeof email !== "string" || !email.trim() || email.length > 254 ||
-      typeof name !== "string" || !name.trim() || name.length > 160 ||
-      typeof password !== "string" || password.length < 8 || password.length > 256) {
-      return NextResponse.json({ success: false, error: "A name, email, and password of 8–256 characters are required" }, { status: 400 });
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      email.length > 254 ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      name.length > 160 ||
+      typeof password !== "string" ||
+      password.length < 8 ||
+      password.length > 256
+    ) {
+      return NextResponse.json(
+        { success: false, error: "A name, email, and password of 8–256 characters are required" },
+        { status: 400 },
+      );
     }
-    if (!isUserRole(role) || typeof isActive !== "boolean" || (permissions != null && !isPermissionOverrides(permissions))) {
-      return NextResponse.json({ success: false, error: "Invalid role, status, or permission overrides" }, { status: 400 });
+    if (
+      !isUserRole(role) ||
+      typeof isActive !== "boolean" ||
+      (permissions != null && !isPermissionOverrides(permissions))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Invalid role, status, or permission overrides" },
+        { status: 400 },
+      );
     }
     if (!canManageUser(auth.user, { role, permissions })) {
-      return NextResponse.json({ success: false, error: "You cannot assign this role or permissions" }, { status: 403 });
+      return NextResponse.json(
+        { success: false, error: "You cannot assign this role or permissions" },
+        { status: 403 },
+      );
     }
 
     const normalizedEmail = email.toLowerCase().trim();
@@ -77,7 +99,7 @@ export async function POST(req: NextRequest) {
           role,
           isActive,
           passwordHash,
-          apiKey,
+          apiKey: apiKey ? digest(apiKey) : undefined,
           permissions: permissions ? JSON.stringify(permissions) : null,
         },
       });
@@ -91,19 +113,22 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        isActive: user.isActive,
-        apiKey,
-        permissions: getUserPermissions(user),
-        permissionOverrides: getPermissionOverrides(user.permissions),
+    return NextResponse.json(
+      {
+        success: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isActive: user.isActive,
+          apiKey,
+          permissions: getUserPermissions(user),
+          permissionOverrides: getPermissionOverrides(user.permissions),
+        },
       },
-    }, { status: 201 });
+      { status: 201 },
+    );
   } catch (error) {
     if (error instanceof SyntaxError) {
       return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });

@@ -6,13 +6,16 @@ export async function GET(req: NextRequest) {
     const { user, permissions } = await getCurrentUser(req);
 
     if (!user) {
-      return NextResponse.json({
-        success: false,
-        authenticated: false,
-        registrationEnabled: isSelfSignupEnabled(),
-        user: null,
-        permissions,
-      }, { status: 401 });
+      return NextResponse.json(
+        {
+          success: false,
+          authenticated: false,
+          registrationEnabled: isSelfSignupEnabled(),
+          user: null,
+          permissions,
+        },
+        { status: 401 },
+      );
     }
 
     return NextResponse.json({
@@ -28,7 +31,7 @@ export async function GET(req: NextRequest) {
       },
       permissions,
     });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Account service unavailable" }, { status: 500 });
   }
 }

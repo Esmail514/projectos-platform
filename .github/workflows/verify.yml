@@ -1,0 +1,90 @@
+name: ProjectOS CI and deploy
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployment environment
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+permissions:
+  contents: read
+concurrency:
+  group: projectos-${{ github.workflow }}-${{ github.event.inputs.environment || github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: file:./ci.db
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.2
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: bash -n scripts/deploy/release.sh scripts/deploy/upload.sh
+      - run: npm run build
+      - run: npm test
+      - name: Package tested release
+        if: github.event_name != 'pull_request'
+        run: |
+          git archive HEAD | tar -x -C "$(mkdir -p /tmp/projectos-release && echo /tmp/projectos-release)"
+          tar --exclude=.next/cache -cf - .next | tar -xf - -C /tmp/projectos-release
+          tar -czf projectos-release.tar.gz -C /tmp/projectos-release .
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: projectos-release
+          path: projectos-release.tar.gz
+          retention-days: 7
+  deploy:
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || github.event.inputs.environment != 'production' || github.ref == 'refs/heads/main')
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+      url: ${{ vars.DEPLOY_URL }}
+    concurrency:
+      group: deploy-${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: projectos-release
+      - name: Deploy tested build over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET_ENV: ${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+        run: scripts/deploy/upload.sh "$TARGET_ENV" "$GITHUB_SHA" projectos-release.tar.gz
+      - name: Verify published release
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+        run: |
+          test -n "$DEPLOY_URL"
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 --max-time 20 "$DEPLOY_URL/api/health" > health.json
+          python3 - <<'PY'
+          import json, os
+          with open('health.json') as f: data=json.load(f)
+          assert data['status']=='ok' and data['release']==os.environ['GITHUB_SHA'], data
+          PY

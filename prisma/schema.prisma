@@ -8,62 +8,79 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
+  id           String   @id @default(uuid())
+  email        String   @unique
   name         String
   passwordHash String
-  role         String    @default("DEVELOPER") // SUPER_ADMIN, ADMIN, DEVELOPER, VIEWER
-  isActive     Boolean   @default(true)
-  apiKey       String?   @unique
-  permissions  String?   // JSON custom permission overrides
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  role         String   @default("DEVELOPER") // SUPER_ADMIN, ADMIN, DEVELOPER, VIEWER
+  isActive     Boolean  @default(true)
+  apiKey       String?  @unique
+  permissions  String? // JSON custom permission overrides
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  sessions     Session[]
-  sqlPages     ProjectSqlPage[]
+  otpSecret   String?
+  otpPending  String?
+  lastOtpStep BigInt?
+  memberships Membership[]
+  sessions    Session[]
+  sqlPages    ProjectSqlPage[]
 }
 
 model Session {
   id        String   @id @default(uuid())
+  device    String?
   token     String   @unique
   userId    String
   expiresAt DateTime
   createdAt DateTime @default(now())
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Project {
-  id          String        @id @default(uuid())
+  id          String   @id @default(uuid())
   name        String
-  slug        String        @unique
+  slug        String   @unique
   description String?
-  dbType      String        @default("postgresql") // postgresql, sqlite, mysql
-  status      String        @default("active")     // active, paused, archived
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  dbType      String   @default("postgresql") // postgresql, sqlite, mysql
+  status      String   @default("active") // active, paused, archived
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  tables      TableSchema[]
-  auditLogs   AuditLog[]
-  sqlPages    ProjectSqlPage[]
-  apiKeys     ProjectApiKey[]
+  organizationId String?
+  organization   Organization?    @relation(fields: [organizationId], references: [id])
+  environment    String           @default("development")
+  memberships    Membership[]
+  invitations    Invitation[]
+  resources      Resource[]
+  appUsers       AppUser[]
+  posts          Post[]
+  backups        Backup[]
+  jobs           Job[]
+  tables         TableSchema[]
+  auditLogs      AuditLog[]
+  sqlPages       ProjectSqlPage[]
+  apiKeys        ProjectApiKey[]
 }
 
 model ProjectApiKey {
-  id         String    @id @default(uuid())
-  projectId  String
-  name       String
-  keyType    String    // "publishable" | "secret"
-  keyHash    String    @unique
-  keyPrefix  String
-  keyPreview String
-  publicKey  String?
-  isActive   Boolean   @default(true)
-  lastUsedAt DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id            String    @id @default(uuid())
+  projectId     String
+  name          String
+  keyType       String // "publishable" | "secret"
+  expiresAt     DateTime?
+  allowedTables String?
+  keyHash       String    @unique
+  keyPrefix     String
+  keyPreview    String
+  publicKey     String?
+  isActive      Boolean   @default(true)
+  lastUsedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, keyType])
 }
@@ -71,66 +88,74 @@ model ProjectApiKey {
 model ProjectSqlPage {
   projectId String
   userId    String
+  engine    String  @default("catalog")
   slot      Int
-  query     String   @default("")
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  query     String  @default("")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([projectId, userId, slot])
   @@index([userId])
 }
 
 model TableSchema {
-  id          String         @id @default(uuid())
+  id          String   @id @default(uuid())
   projectId   String
-  name        String         // e.g. "users", "products"
+  name        String // e.g. "users", "products"
   displayName String?
   description String?
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  columns     ColumnSchema[]
-  records     RecordRow[]
+  project    Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  publicRead Boolean        @default(false)
+  columns    ColumnSchema[]
+  records    RecordRow[]
 
   @@unique([projectId, name])
 }
 
 model ColumnSchema {
-  id           String      @id @default(uuid())
+  id           String  @id @default(uuid())
   tableId      String
-  name         String      // e.g. "title", "price", "is_active"
+  name         String // e.g. "title", "price", "is_active"
   displayName  String?
-  type         String      @default("string") // string, number, boolean, datetime, json
-  isRequired   Boolean     @default(false)
-  isUnique     Boolean     @default(false)
+  type         String  @default("string") // string, number, boolean, datetime, json
+  isRequired   Boolean @default(false)
+  isUnique     Boolean @default(false)
+  reference    String?
   defaultValue String?
 
-  table        TableSchema @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  table TableSchema @relation(fields: [tableId], references: [id], onDelete: Cascade)
 
   @@unique([tableId, name])
 }
 
 model RecordRow {
-  id        String      @id @default(uuid())
+  id        String   @id @default(uuid())
   tableId   String
-  data      String      // JSON serialized string of row attributes
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  data      String // JSON serialized string of row attributes
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  table     TableSchema @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  table TableSchema @relation(fields: [tableId], references: [id], onDelete: Cascade)
+
+  @@index([tableId, createdAt, id])
 }
 
 model AuditLog {
   id        String   @id @default(uuid())
   projectId String?
-  action    String   // e.g. "PROJECT_CREATE", "TABLE_CREATE", "RECORD_INSERT", "SQL_EXEC"
+  action    String // e.g. "PROJECT_CREATE", "TABLE_CREATE", "RECORD_INSERT", "SQL_EXEC"
   target    String
-  details   String?  // JSON string of before/after or payload
-  ipAddress String?  @default("127.0.0.1")
+  details   String? // JSON string of before/after or payload
+  ipAddress String?
+  actorId   String?
   createdAt DateTime @default(now())
 
-  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt, id])
 }
 
 model TelemetryEvent {
@@ -140,15 +165,142 @@ model TelemetryEvent {
   statusCode Int
   durationMs Float
   createdAt  DateTime @default(now())
+
+  @@index([createdAt, statusCode])
 }
 
 model AlertConfig {
-  id         String   @id @default("default")
-  telegramBotToken String?
-  telegramChatId   String?
-  discordWebhook   String?
-  isTelegramEnabled Boolean @default(false)
-  isDiscordEnabled  Boolean @default(false)
-  cpuThreshold     Int      @default(85)
-  updatedAt        DateTime @updatedAt
+  id                String   @id @default("default")
+  telegramBotToken  String?
+  telegramChatId    String?
+  discordWebhook    String?
+  isTelegramEnabled Boolean  @default(false)
+  isDiscordEnabled  Boolean  @default(false)
+  cpuThreshold      Int      @default(85)
+  updatedAt         DateTime @updatedAt
+}
+
+model Organization {
+  id       String    @id @default(uuid())
+  ownerId  String
+  name     String
+  projects Project[]
+
+  @@unique([ownerId, name])
+}
+
+model Membership {
+  allowedTables String?
+  projectId     String
+  userId        String
+  role          String
+  project       Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id        String   @id @default(uuid())
+  projectId String
+  email     String
+  role      String
+  expiresAt DateTime
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, email])
+}
+
+model Resource {
+  id        String   @id @default(uuid())
+  projectId String
+  kind      String
+  name      String
+  value     String
+  secret    String?
+  updatedAt DateTime @updatedAt
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, kind, name])
+}
+
+model AppUser {
+  id           String       @id @default(uuid())
+  projectId    String
+  email        String
+  passwordHash String
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sessions     AppSession[]
+
+  @@unique([projectId, email])
+}
+
+model AppSession {
+  hash      String   @id
+  userId    String
+  expiresAt DateTime
+  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Backup {
+  id        String   @id
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  digest    String
+  bytes     Int
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+model Job {
+  id         String    @id @default(uuid())
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name       String
+  kind       String
+  payload    String
+  cron       String?
+  nextRun    DateTime?
+  leaseUntil DateTime?
+  leaseId    String?
+  runKey     String?
+  attempts   Int       @default(0)
+  lastRun    DateTime?
+  result     String?
+
+  @@unique([projectId, name])
+  @@index([nextRun])
+}
+
+model Post {
+  id          String        @id @default(uuid())
+  projectId   String
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  account     String
+  channel     String
+  externalId  String
+  format      String
+  topic       String
+  body        String
+  paid        Boolean       @default(false)
+  publishedAt DateTime
+  metrics     Measurement[]
+
+  @@unique([projectId, channel, account, externalId])
+}
+
+model Measurement {
+  postId      String
+  post        Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  hours       Int
+  impressions Int
+  clicks      Int
+  saves       Int
+  shares      Int
+
+  @@id([postId, hours])
 }

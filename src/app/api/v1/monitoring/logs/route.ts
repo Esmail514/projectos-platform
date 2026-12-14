@@ -4,13 +4,20 @@ import { prisma } from "@/lib/db";
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireUser(req, "view_monitoring");
+    const projectId = req.nextUrl.searchParams.get("projectId");
+    const auth = await requireUser(req, "view_monitoring", projectId ? { projectId, human: true } : undefined);
     if (auth.error) return auth.error;
     const logs = await prisma.auditLog.findMany({
+      where: projectId
+        ? { projectId }
+        : auth.user.role === "SUPER_ADMIN"
+          ? {}
+          : { project: { is: { memberships: { some: { userId: auth.user.id, allowedTables: null } } } } },
       take: 100,
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
+        actorId: true,
         projectId: true,
         action: true,
         target: true,

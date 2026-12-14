@@ -42,3 +42,9 @@ next-env.d.ts
 Thumbs.db
 .vscode/
 .idea/
+
+/.project-backups/
+
+# Deployment artifacts
+projectos-release.tar.gz
+health.json

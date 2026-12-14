@@ -22,7 +22,7 @@ import {
 import { DocumentationContent } from "@/components/APIDocumentationModal";
 import { ProjectApiKeysPanel } from "@/components/ProjectApiKeysPanel";
 import { ProjectEmail } from "@/components/ProjectEmail";
-import { UserManagementView } from "@/components/UserManagementView";
+
 import { type Language } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
 import type { Project, ProjectApiKeyItem, SystemVitals, TelemetryStats, User } from "@/types";
@@ -78,7 +78,9 @@ export function ProjectDatabaseView({
             {ar ? "قاعدة البيانات والمخططات" : "Database & Schemas"}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            {ar ? "استعرض الجداول الافتراضية وجداول قاعدة SQLite المعزولة لهذا المشروع." : "Inspect virtual catalog tables and this project's isolated SQLite database."}
+            {ar
+              ? "استعرض الجداول الافتراضية وجداول قاعدة SQLite المعزولة لهذا المشروع."
+              : "Inspect virtual catalog tables and this project's isolated SQLite database."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -105,7 +107,9 @@ export function ProjectDatabaseView({
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-dark p-5">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-white">{ar ? "الجداول الافتراضية (Auto-API)" : "Virtual Catalog Tables"}</h2>
+            <h2 className="font-semibold text-white">
+              {ar ? "الجداول الافتراضية (Auto-API)" : "Virtual Catalog Tables"}
+            </h2>
             <span className="rounded-md bg-cyber-card px-2 py-0.5 text-xs text-slate-300">{tables.length}</span>
           </div>
           {tables.length === 0 ? (
@@ -126,7 +130,11 @@ export function ProjectDatabaseView({
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {table.columns.map((col) => (
-                      <span key={col.name} className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-[11px] text-slate-300" dir="ltr">
+                      <span
+                        key={col.name}
+                        className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-[11px] text-slate-300"
+                        dir="ltr"
+                      >
                         {col.name}: <span className="text-emerald-300">{col.type}</span>
                       </span>
                     ))}
@@ -146,22 +154,35 @@ export function ProjectDatabaseView({
           </div>
           {!canRunNative ? (
             <p className="text-sm text-slate-400">
-              {ar ? "صلاحية تنفيذ SQL مطلوبة لاستعراض جداول SQLite المعزولة." : "Native SQL permissions are required to inspect SQLite objects."}
+              {ar
+                ? "صلاحية تنفيذ SQL مطلوبة لاستعراض جداول SQLite المعزولة."
+                : "Native SQL permissions are required to inspect SQLite objects."}
             </p>
           ) : nativeError ? (
-            <p className="text-sm text-rose-300">{ar ? "تعذّر قراءة جداول SQLite." : "Could not inspect isolated SQLite tables."}</p>
+            <p className="text-sm text-rose-300">
+              {ar ? "تعذّر قراءة جداول SQLite." : "Could not inspect isolated SQLite tables."}
+            </p>
           ) : !nativeTables ? (
             <p className="text-sm text-slate-400">{ar ? "جارٍ فحص قاعدة SQLite…" : "Inspecting SQLite database…"}</p>
           ) : nativeTables.length === 0 ? (
             <p className="rounded-lg border border-dashed border-cyber-border p-4 text-sm text-slate-400">
-              {ar ? "قاعدة SQLite المعزولة جاهزة وفارغة. أنشئ جداول عبر محرّر SQL." : "Isolated SQLite database is ready and empty. Create tables from the SQL Editor."}
+              {ar
+                ? "قاعدة SQLite المعزولة جاهزة وفارغة. أنشئ جداول عبر محرّر SQL."
+                : "Isolated SQLite database is ready and empty. Create tables from the SQL Editor."}
             </p>
           ) : (
             <ul className="space-y-2">
               {nativeTables.map((item) => (
-                <li key={item.name} className="flex items-center justify-between rounded-lg border border-cyber-border bg-cyber-card px-3.5 py-2.5 text-sm">
-                  <code dir="ltr" className="font-mono text-emerald-300">{item.name}</code>
-                  <span className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-xs text-slate-400">{item.type}</span>
+                <li
+                  key={item.name}
+                  className="flex items-center justify-between rounded-lg border border-cyber-border bg-cyber-card px-3.5 py-2.5 text-sm"
+                >
+                  <code dir="ltr" className="font-mono text-emerald-300">
+                    {item.name}
+                  </code>
+                  <span className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-xs text-slate-400">
+                    {item.type}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -176,7 +197,7 @@ export function ProjectAuthenticationView({
   lang,
   project,
   currentUser,
-  onCurrentUserChanged,
+
   initialIssuedKeys,
 }: {
   lang: Language;
@@ -186,8 +207,8 @@ export function ProjectAuthenticationView({
   initialIssuedKeys?: { publishable?: string; secret?: string } | null;
 }) {
   const ar = lang === "ar";
-  const canManageKeys = currentUser.permissions?.manage_schema === true;
-  const canManageUsers = currentUser.permissions?.manage_users === true;
+  const canManageKeys =
+    currentUser.permissions?.manage_schema === true && ["OWNER", "ADMIN"].includes(project.projectRole ?? "");
 
   return (
     <section className="mx-auto max-w-6xl space-y-8">
@@ -197,19 +218,24 @@ export function ProjectAuthenticationView({
           {ar ? "المصادقة ومفاتيح API" : "Authentication & API Keys"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "إدارة مفاتيح الوصول الخاصة بهذا المشروع وحسابات الفريق." : "Manage project-scoped Publishable & Secret API keys and platform team access."}
+          {ar
+            ? "إدارة مفاتيح الوصول الخاصة بهذا المشروع وحسابات الفريق."
+            : "Manage project-scoped Publishable & Secret API keys and platform team access."}
         </p>
       </header>
 
       <div className="rounded-2xl border border-cyber-border bg-cyber-card/40 p-5">
-        <ProjectApiKeysPanel lang={lang} project={project} canManage={canManageKeys} initialIssuedKeys={initialIssuedKeys} />
+        <ProjectApiKeysPanel
+          lang={lang}
+          project={project}
+          canManage={canManageKeys}
+          initialIssuedKeys={initialIssuedKeys}
+        />
       </div>
 
-      {canManageUsers && (
-        <div className="rounded-2xl border border-cyber-border bg-cyber-card/40 p-5">
-          <UserManagementView lang={lang} currentUser={currentUser} onCurrentUserChanged={onCurrentUserChanged} />
-        </div>
-      )}
+      <a className="studio-button" href={"?project=" + project.id + "&tool=team#operations"}>
+        {ar ? "إدارة الفريق" : "Project team"}
+      </a>
     </section>
   );
 }
@@ -221,10 +247,12 @@ export function ProjectFunctionsView({ lang, project }: { lang: Language; projec
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Webhook className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "واجهات REST ووظائف المشروع" : "REST Endpoints & Edge Functions"}
+          {ar ? "واجهات REST" : "REST endpoints"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "الواجهات المولدة تلقائياً لجداول المشروع مع مواصفات OpenAPI." : "Auto-generated REST endpoints for this project's tables and OpenAPI specification."}
+          {ar
+            ? "الواجهات المولدة تلقائياً لجداول المشروع مع مواصفات OpenAPI."
+            : "Auto-generated REST endpoints for this project's tables and OpenAPI specification."}
         </p>
       </header>
       <div className="rounded-2xl border border-cyber-border bg-cyber-dark p-5">
@@ -238,7 +266,7 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
   const ar = lang === "ar";
   const { data } = useMonitoringPoll<{ success: boolean; vitals: SystemVitals; stats: TelemetryStats }>(
     `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`,
-    5_000
+    5_000,
   );
   const vitals = data?.vitals;
 
@@ -253,7 +281,9 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
           </span>
         </div>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "موارد الخادم الحية وحدود عزل قاعدة بيانات المشروع." : "Live host compute resources and per-project SQLite worker sandbox limits."}
+          {ar
+            ? "موارد الخادم الحية وحدود عزل قاعدة بيانات المشروع."
+            : "Live host compute resources and per-project SQLite worker sandbox limits."}
         </p>
       </header>
 
@@ -292,11 +322,19 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
   );
 }
 
-export function ProjectRealtimeView({ lang, project, canManageAlerts }: { lang: Language; project: Project; canManageAlerts: boolean }) {
+export function ProjectRealtimeView({
+  lang,
+  project,
+  canManageAlerts,
+}: {
+  lang: Language;
+  project: Project;
+  canManageAlerts: boolean;
+}) {
   const ar = lang === "ar";
   const { data } = useMonitoringPoll<{ success: boolean; stats: TelemetryStats }>(
     `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`,
-    5_000
+    5_000,
   );
 
   return (
@@ -307,7 +345,9 @@ export function ProjectRealtimeView({ lang, project, canManageAlerts }: { lang: 
           {ar ? "التحديثات اللحظية والبريد (Realtime & Messaging)" : "Realtime Telemetry & Email"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "مراقبة تدفق الطلبات كل 5 ثوانٍ وإرسال رسائل البريد الإلكتروني للمشروع." : "Live 5-second request stream metrics and project SMTP email delivery."}
+          {ar
+            ? "مراقبة تدفق الطلبات كل 5 ثوانٍ وإرسال رسائل البريد الإلكتروني للمشروع."
+            : "Live 5-second request stream metrics and project SMTP email delivery."}
         </p>
       </header>
 
@@ -332,7 +372,9 @@ export function ProjectRealtimeView({ lang, project, canManageAlerts }: { lang: 
         </div>
       ) : (
         <p className="rounded-xl border border-cyber-border bg-cyber-dark p-4 text-sm text-slate-400">
-          {ar ? "إرسال البريد الإلكتروني متاح للمستخدمين ذوي صلاحية إدارة التنبيهات." : "Project email delivery requires the manage_alerts permission."}
+          {ar
+            ? "إرسال البريد الإلكتروني متاح للمستخدمين ذوي صلاحية إدارة التنبيهات."
+            : "Project email delivery requires the manage_alerts permission."}
         </p>
       )}
     </section>
@@ -342,20 +384,28 @@ export function ProjectRealtimeView({ lang, project, canManageAlerts }: { lang: 
 export function ProjectAdvisorsView({ lang, project }: { lang: Language; project: Project }) {
   const ar = lang === "ar";
   const [keys, setKeys] = useState<ProjectApiKeyItem[] | null>(null);
-  const [failureCount, setFailureCount] = useState<number>(0);
+  const [failureCount, setFailureCount] = useState<number | null>(null);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     Promise.allSettled([
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/v1/monitoring/failures?projectId=${encodeURIComponent(project.id)}`, { signal: controller.signal }).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null,
+      ),
+      fetch(`/api/v1/monitoring/failures?projectId=${encodeURIComponent(project.id)}`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null,
+      ),
     ]).then(([keysRes, failRes, mailRes]) => {
       if (controller.signal.aborted) return;
       if (keysRes.status === "fulfilled" && keysRes.value?.keys) setKeys(keysRes.value.keys);
-      if (failRes.status === "fulfilled" && typeof failRes.value?.failureCount === "number") setFailureCount(failRes.value.failureCount);
-      if (mailRes.status === "fulfilled" && typeof mailRes.value?.configured === "boolean") setSmtpConfigured(mailRes.value.configured);
+      if (failRes.status === "fulfilled" && typeof failRes.value?.failureCount === "number")
+        setFailureCount(failRes.value.failureCount);
+      if (mailRes.status === "fulfilled" && typeof mailRes.value?.configured === "boolean")
+        setSmtpConfigured(mailRes.value.configured);
     });
     return () => controller.abort();
   }, [project.id]);
@@ -369,36 +419,68 @@ export function ProjectAdvisorsView({ lang, project }: { lang: Language; project
       ok: hasPublishable && hasSecret,
       severity: "Security",
       title: ar ? "مفاتيح المشروع (API Key & Secret API Key)" : "Project API & Secret Keys",
-      detail: hasPublishable && hasSecret
-        ? (ar ? "تم تفعيل المفتاح العام والمفتاح السري للمشروع بنجاح." : "Both Publishable and Secret API keys are configured.")
-        : (ar ? "لم يتم توليد زوج المفاتيح بعد. أنشئهما من إعدادات المشروع لتأمين التكامل." : "Generate Publishable and Secret API keys in Project Settings for scoped API access."),
+      detail:
+        keys === null
+          ? ar
+            ? "لا تتوفر نتيجة"
+            : "No result available"
+          : hasPublishable && hasSecret
+            ? ar
+              ? "تم تفعيل المفتاح العام والمفتاح السري للمشروع بنجاح."
+              : "Both Publishable and Secret API keys are configured."
+            : ar
+              ? "لم يتم توليد زوج المفاتيح بعد. أنشئهما من إعدادات المشروع لتأمين التكامل."
+              : "Generate Publishable and Secret API keys in Project Settings for scoped API access.",
       href: "#settings",
     },
     {
       ok: failureCount === 0,
       severity: "Performance",
       title: ar ? "أخطاء طلبات API خلال 24 ساعة" : "24h API Request Failures",
-      detail: failureCount === 0
-        ? (ar ? "لا توجد طلبات فاشلة مسجلة خلال آخر 24 ساعة." : "No failed API requests recorded in the last 24 hours.")
-        : (ar ? `تم تسجيل ${failureCount} طلباً فاشلاً. راجع قسم المراقبة.` : `${failureCount} failed requests detected in the last 24 hours. Review Observability.`),
+      detail:
+        failureCount === null
+          ? ar
+            ? "لا تتوفر نتيجة"
+            : "No result available"
+          : failureCount === 0
+            ? ar
+              ? "لا توجد طلبات فاشلة مسجلة خلال آخر 24 ساعة."
+              : "No failed API requests recorded in the last 24 hours."
+            : ar
+              ? `تم تسجيل ${failureCount} طلباً فاشلاً. راجع قسم المراقبة.`
+              : `${failureCount} failed requests detected in the last 24 hours. Review Observability.`,
       href: "#observability",
     },
     {
       ok: tablesCount > 0,
       severity: "Schema",
       title: ar ? "الجداول وواجهات REST التلقائية" : "Table Schema & Auto-APIs",
-      detail: tablesCount > 0
-        ? (ar ? `المشروع يحتوي على ${tablesCount} جداول مع واجهات REST جاهزة.` : `Project has ${tablesCount} tables exposed via auto-generated REST APIs.`)
-        : (ar ? "لا توجد جداول بعد. أنشئ جدولك الأول من محرّر الجداول أو SQL." : "No tables yet. Create your first table in Table Editor or SQL Editor."),
+      detail:
+        tablesCount > 0
+          ? ar
+            ? `المشروع يحتوي على ${tablesCount} جداول مع واجهات REST جاهزة.`
+            : `Project has ${tablesCount} tables exposed via auto-generated REST APIs.`
+          : ar
+            ? "لا توجد جداول بعد. أنشئ جدولك الأول من محرّر الجداول أو SQL."
+            : "No tables yet. Create your first table in Table Editor or SQL Editor.",
       href: "#tables",
     },
     {
       ok: smtpConfigured === true,
       severity: "Integration",
       title: ar ? "تهيئة خادم البريد (SMTP)" : "SMTP Email Delivery",
-      detail: smtpConfigured
-        ? (ar ? "خادم SMTP مضبوط وجاهز للإرسال." : "SMTP settings are configured and ready.")
-        : (ar ? "متغيرات PROJECTOS_SMTP_URL و PROJECTOS_SMTP_FROM غير مضبوطة على الخادم." : "Set PROJECTOS_SMTP_URL and PROJECTOS_SMTP_FROM on the server to enable project email."),
+      detail:
+        smtpConfigured === null
+          ? ar
+            ? "لا تتوفر نتيجة"
+            : "No result available"
+          : smtpConfigured
+            ? ar
+              ? "خادم SMTP مضبوط وجاهز للإرسال."
+              : "SMTP settings are configured and ready."
+            : ar
+              ? "متغيرات PROJECTOS_SMTP_URL و PROJECTOS_SMTP_FROM غير مضبوطة على الخادم."
+              : "Set PROJECTOS_SMTP_URL and PROJECTOS_SMTP_FROM on the server to enable project email.",
       href: "#integrations",
     },
   ];
@@ -411,13 +493,18 @@ export function ProjectAdvisorsView({ lang, project }: { lang: Language; project
           {ar ? "المستشار الأمني والتنبيهات (Advisors)" : "Security & Performance Advisors"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "فحص مباشر لإعدادات الأمان والأداء والتكاملات الخاصة بهذا المشروع." : "Live checks across project API keys, schemas, request failures, and integrations."}
+          {ar
+            ? "فحص مباشر لإعدادات الأمان والأداء والتكاملات الخاصة بهذا المشروع."
+            : "Live checks across project API keys, schemas, request failures, and integrations."}
         </p>
       </header>
 
       <ul className="space-y-3">
         {advisors.map((item) => (
-          <li key={item.title} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cyber-border bg-cyber-dark p-4">
+          <li
+            key={item.title}
+            className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cyber-border bg-cyber-dark p-4"
+          >
             <div className="flex min-w-0 items-start gap-3">
               {item.ok ? (
                 <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-400" aria-hidden="true" />
@@ -467,7 +554,9 @@ export function ProjectIntegrationsView({
           {ar ? "التكاملات والربط" : "Integrations & Webhooks"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {ar ? "قنوات التنبيهات (Telegram / Discord) وإرسال البريد وروابط API." : "Connect Telegram/Discord alert channels, SMTP email delivery, and REST clients."}
+          {ar
+            ? "قنوات التنبيهات (Telegram / Discord) وإرسال البريد وروابط API."
+            : "Connect Telegram/Discord alert channels, SMTP email delivery, and REST clients."}
         </p>
       </header>
 
@@ -475,9 +564,13 @@ export function ProjectIntegrationsView({
         <div className="flex flex-col justify-between rounded-xl border border-cyber-border bg-cyber-dark p-5">
           <div>
             <Bell className="size-6 text-amber-400" aria-hidden="true" />
-            <h2 className="mt-3 font-semibold text-white">{ar ? "تنبيهات Telegram و Discord" : "Telegram & Discord Alerts"}</h2>
+            <h2 className="mt-3 font-semibold text-white">
+              {ar ? "تنبيهات Telegram و Discord" : "Telegram & Discord Alerts"}
+            </h2>
             <p className="mt-1 text-sm text-slate-400">
-              {ar ? "ربط رموز البوت وروابط Webhook وإرسال تنبيه تجريبي." : "Configure alert webhooks and test channel delivery."}
+              {ar
+                ? "ربط رموز البوت وروابط Webhook وإرسال تنبيه تجريبي."
+                : "Configure alert webhooks and test channel delivery."}
             </p>
           </div>
           {canManageAlerts && (
@@ -496,7 +589,9 @@ export function ProjectIntegrationsView({
             <Mail className="size-6 text-emerald-400" aria-hidden="true" />
             <h2 className="mt-3 font-semibold text-white">{ar ? "البريد الإلكتروني (SMTP)" : "SMTP Email Service"}</h2>
             <p className="mt-1 text-sm text-slate-400">
-              {ar ? "إرسال رسائل البريد الإلكتروني مباشرة من واجهة المشروع." : "Send transactional messages directly from this project."}
+              {ar
+                ? "إرسال رسائل البريد الإلكتروني مباشرة من واجهة المشروع."
+                : "Send transactional messages directly from this project."}
             </p>
           </div>
           <a
@@ -531,7 +626,8 @@ export function ProjectSettingsView({
   onOpenAlerts?: () => void;
 }) {
   const ar = lang === "ar";
-  const canManage = currentUser.permissions?.manage_schema === true;
+  const canManage =
+    currentUser.permissions?.manage_schema === true && ["OWNER", "ADMIN"].includes(project.projectRole ?? "");
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
@@ -557,7 +653,9 @@ export function ProjectSettingsView({
       <div className="grid gap-3 rounded-xl border border-cyber-border bg-cyber-dark p-4 sm:grid-cols-3">
         <div>
           <p className="text-xs text-slate-400">{ar ? "معرّف المشروع (Project ID)" : "Project ID"}</p>
-          <code dir="ltr" className="mt-1 block truncate font-mono text-xs text-white">{project.id}</code>
+          <code dir="ltr" className="mt-1 block truncate font-mono text-xs text-white">
+            {project.id}
+          </code>
         </div>
         <div>
           <p className="text-xs text-slate-400">{ar ? "المحرك" : "Engine"}</p>
@@ -570,7 +668,12 @@ export function ProjectSettingsView({
       </div>
 
       <div className="rounded-2xl border border-cyber-border bg-cyber-card/40 p-5">
-        <ProjectApiKeysPanel lang={lang} project={project} canManage={canManage} initialIssuedKeys={initialIssuedKeys} />
+        <ProjectApiKeysPanel
+          lang={lang}
+          project={project}
+          canManage={canManage}
+          initialIssuedKeys={initialIssuedKeys}
+        />
       </div>
     </section>
   );

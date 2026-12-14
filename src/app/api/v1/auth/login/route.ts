@@ -1,39 +1,41 @@
+import { throttled, verifyOtp } from "@/lib/account";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyPassword, createSession, getUserPermissions } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const { email, password, otp } = await req.json();
 
-    if (typeof email !== "string" || !email.trim() || email.length > 254 ||
-      typeof password !== "string" || !password || password.length > 256) {
-      return NextResponse.json(
-        { success: false, error: "Email and password are required" },
-        { status: 400 }
-      );
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      email.length > 254 ||
+      typeof password !== "string" ||
+      !password ||
+      password.length > 256
+    ) {
+      return NextResponse.json({ success: false, error: "Email and password are required" }, { status: 400 });
     }
 
+    if (throttled("login:" + email.trim().toLowerCase()))
+      return NextResponse.json({ error: "Try again later" }, { status: 429 });
     const user = await prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },
     });
 
     if (!user || !user.isActive) {
-      return NextResponse.json(
-        { success: false, error: "Invalid credentials" },
-        { status: 401 }
-      );
+      return NextResponse.json({ success: false, error: "Invalid credentials" }, { status: 401 });
     }
 
     const isValid = await verifyPassword(password, user.passwordHash);
     if (!isValid) {
-      return NextResponse.json(
-        { success: false, error: "Invalid credentials" },
-        { status: 401 }
-      );
+      return NextResponse.json({ success: false, error: "Invalid credentials" }, { status: 401 });
     }
 
-    const session = await createSession(user.id);
+    if (user.otpSecret && !(await verifyOtp(user, otp)))
+      return NextResponse.json({ error: "OTP required", otpRequired: true }, { status: 401 });
+    const session = await createSession(user.id, req.headers.get("user-agent") ?? undefined);
     const permissions = getUserPermissions(user);
 
     const response = NextResponse.json({
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Login unavailable" }, { status: 500 });
   }
 }

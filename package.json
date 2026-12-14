@@ -6,28 +6,48 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint src scripts test-auth-rbac.js seed-users.js prisma/seed.js",
     "prisma:generate": "prisma generate",
-    "prisma:push": "prisma db push"
+    "prisma:push": "prisma db push",
+    "typecheck": "tsc --noEmit --incremental false",
+    "upgrade": "prisma db push --skip-generate && prisma generate && node --env-file-if-exists=.env --import tsx scripts/upgrade.ts",
+    "worker": "node --env-file-if-exists=.env --import tsx scripts/worker.ts",
+    "test": "node --import tsx --test scripts/quality.test.cjs scripts/deploy/release.test.mjs && node scripts/integration.mjs",
+    "init:key": "node --env-file-if-exists=.env scripts/init-key.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",
     "clsx": "^2.1.1",
+    "cron-parser": "^5.10.7",
+    "exceljs": "^4.4.0",
     "lucide-react": "^1.16.0",
+    "mysql2": "^3.26.6",
     "next": "^15.2.1",
     "nodemailer": "^10.6.2",
+    "otpauth": "^9.6.0",
+    "papaparse": "^5.7.2",
+    "pg": "^8.23.1",
+    "quickjs-emscripten": "^0.32.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.0.2"
+    "tailwind-merge": "^3.0.2",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@next/eslint-plugin-next": "^15.5.29",
     "@types/node": "^22.13.10",
     "@types/nodemailer": "^8.0.2",
+    "@types/papaparse": "^5.5.3",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
+    "eslint": "^9.39.5",
     "postcss": "^8.5.3",
+    "prettier": "^3.10.3",
     "prisma": "^6.4.1",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.75.0"
   }
 }

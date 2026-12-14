@@ -1,3 +1,4 @@
+import { digest } from "./vault";
 import crypto from "crypto";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
@@ -60,8 +61,9 @@ export function isUserRole(role: unknown): role is UserRole {
 
 export function isPermissionOverrides(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.entries(value).every(([permission, enabled]) =>
-    Object.hasOwn(ROLE_DEFAULT_PERMISSIONS.VIEWER, permission) && typeof enabled === "boolean"
+  return Object.entries(value).every(
+    ([permission, enabled]) =>
+      Object.hasOwn(ROLE_DEFAULT_PERMISSIONS.VIEWER, permission) && typeof enabled === "boolean",
   );
 }
 
@@ -143,20 +145,21 @@ function getProjectKeyPermissions(keyType: string): Record<Permission, boolean> 
 }
 
 // Session Creation
-export async function createSession(userId: string) {
+export async function createSession(userId: string, device?: string) {
   const token = crypto.randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
 
-  const session = await prisma.session.create({
+  await prisma.session.create({
     data: {
       userId,
-      token,
+      token: digest(token),
+      device: device?.slice(0, 240),
       expiresAt,
     },
     select: { token: true },
   });
 
-  return session;
+  return { token };
 }
 
 // Get User Permissions (combines role defaults + custom overrides)
@@ -187,24 +190,18 @@ export function getUserPermissions(user: {
 }
 
 // Check Permission
-export function hasPermission(
-  user: Parameters<typeof getUserPermissions>[0],
-  permission: Permission
-): boolean {
+export function hasPermission(user: Parameters<typeof getUserPermissions>[0], permission: Permission): boolean {
   if (user.role === "SUPER_ADMIN") return true;
   const perms = getUserPermissions(user);
   return !!perms[permission];
 }
 
-export function canManageUser(
-  actor: Parameters<typeof hasPermission>[0],
-  target: Parameters<typeof hasPermission>[0]
-) {
+export function canManageUser(actor: Parameters<typeof hasPermission>[0], target: Parameters<typeof hasPermission>[0]) {
   if (actor.role === "SUPER_ADMIN") return true;
   if (target.role === "SUPER_ADMIN" || target.role === "ADMIN") return false;
   const actorPermissions = getUserPermissions(actor);
-  return (Object.keys(actorPermissions) as Permission[]).every((permission) =>
-    actorPermissions[permission] || !hasPermission(target, permission)
+  return (Object.keys(actorPermissions) as Permission[]).every(
+    (permission) => actorPermissions[permission] || !hasPermission(target, permission),
   );
 }
 
@@ -212,7 +209,10 @@ export function getBearerToken(req: NextRequest) {
   return req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
 }
 
-async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise<{
+async function resolveProjectApiKey(
+  rawKey: string,
+  projectId?: string,
+): Promise<{
   user: User | null;
   permissions: Record<Permission, boolean>;
 }> {
@@ -223,16 +223,28 @@ async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise
     where: { keyHash: hashProjectApiKey(rawKey) },
     include: { project: { select: { id: true, status: true } } },
   });
-  if (!record || !record.isActive || record.projectId !== projectId || record.project.status !== "active") {
+  if (
+    !record ||
+    !record.isActive ||
+    record.projectId !== projectId ||
+    record.project.status !== "active" ||
+    (record.expiresAt && record.expiresAt <= new Date())
+  ) {
     return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
   }
-  void prisma.projectApiKey
-    .update({ where: { id: record.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {});
+  void prisma.projectApiKey.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
 
   const permissions = getProjectKeyPermissions(record.keyType);
+  if (record.allowedTables) {
+    permissions.execute_sql = false;
+    permissions.manage_schema = false;
+    permissions.view_monitoring = false;
+  }
   return {
     user: {
+      projectId,
+      keyType: record.keyType,
+      allowedTables: record.allowedTables ? JSON.parse(record.allowedTables) : undefined,
       id: `project-key:${record.id}`,
       email: `${record.keyType}@project.local`,
       name: record.name,
@@ -249,7 +261,7 @@ async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise
 // Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key / apikey)
 export async function getCurrentUser(
   req: NextRequest,
-  options?: { projectId?: string }
+  options?: { projectId?: string },
 ): Promise<{
   user: User | null;
   permissions: Record<Permission, boolean>;
@@ -262,7 +274,7 @@ export async function getCurrentUser(
         return await resolveProjectApiKey(apiKey, options?.projectId);
       }
       const user = await prisma.user.findUnique({
-        where: { apiKey, isActive: true },
+        where: { apiKey: digest(apiKey), isActive: true },
       });
       if (user) {
         return {
@@ -285,7 +297,7 @@ export async function getCurrentUser(
     }
 
     const session = await prisma.session.findUnique({
-      where: { token },
+      where: { token: digest(token) },
       include: { user: true },
     });
 
@@ -302,14 +314,52 @@ export async function getCurrentUser(
   }
 }
 
-export async function requireUser(req: NextRequest, permission?: Permission, options?: { projectId?: string }) {
-  const { user } = await getCurrentUser(req, options);
+export function scopeUser(user: User, projectRole: string, tableScope?: string | null): User {
+  if (user.role === "SUPER_ADMIN") return { ...user, projectRole: "OWNER", permissions: getUserPermissions(user) };
+  const permissions = getUserPermissions(user);
+  const scope =
+    ROLE_DEFAULT_PERMISSIONS[
+      projectRole === "OWNER" || projectRole === "ADMIN" ? "ADMIN" : projectRole === "EDITOR" ? "DEVELOPER" : "VIEWER"
+    ];
+  for (const key of Object.keys(permissions) as Permission[]) permissions[key] = permissions[key] && scope[key];
+  if (tableScope) {
+    permissions.execute_sql = false;
+    permissions.manage_schema = false;
+    permissions.view_monitoring = false;
+    permissions.manage_alerts = false;
+  }
+  return { ...user, projectRole, permissions, allowedTables: tableScope ? JSON.parse(tableScope) : undefined };
+}
+export async function requireUser(
+  req: NextRequest,
+  permission?: Permission,
+  options?: { projectId?: string; human?: boolean; admin?: boolean; inactive?: boolean },
+): Promise<{ user: User; error?: never } | { error: NextResponse; user?: never }> {
+  let { user } = await getCurrentUser(req, options);
   if (!user) {
     return { error: NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 }) };
   }
+  const deny = { error: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
+  if (user.keyType && (options?.human || options?.admin)) return deny;
+  if (options?.projectId && !user.keyType) {
+    const project = await prisma.project.findUnique({
+      where: { id: options.projectId },
+      select: {
+        status: true,
+        memberships: { where: { userId: user.id }, select: { role: true, allowedTables: true } },
+      },
+    });
+    const role = user.role === "SUPER_ADMIN" ? "OWNER" : project?.memberships[0]?.role;
+    if (!project || !role || (!options.inactive && project.status !== "active")) return deny;
+    user = scopeUser(user, role, project.memberships[0]?.allowedTables);
+    if (options.admin && (!["OWNER", "ADMIN"].includes(role) || !hasPermission(user, "manage_schema"))) return deny;
+  }
   if (permission && !hasPermission(user, permission)) {
     return {
-      error: NextResponse.json({ success: false, error: `Access denied: ${permission} permission required` }, { status: 403 }),
+      error: NextResponse.json(
+        { success: false, error: `Access denied: ${permission} permission required` },
+        { status: 403 },
+      ),
     };
   }
   return { user };
