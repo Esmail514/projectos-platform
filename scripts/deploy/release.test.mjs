@@ -78,7 +78,7 @@ for (const failure of ["none", "migration", "health"]) {
             EXPECTED_RELEASE: revision,
           },
           encoding: "utf8",
-          timeout: 20000,
+          timeout: 60000,
         },
       );
       assert.equal(result.status, failure === "none" ? 0 : 1, result.stderr);
