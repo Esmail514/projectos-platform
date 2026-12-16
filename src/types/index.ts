@@ -92,6 +92,21 @@ export interface ColumnSchema {
   defaultValue?: string | null;
 }
 
+export interface NativeTableColumn {
+  name: string;
+  type: string;
+  nullable: boolean;
+  hasDefault: boolean;
+  isPrimary: boolean;
+}
+
+export interface NativeTableInfo {
+  name: string;
+  columns: NativeTableColumn[];
+  pk: string[];
+  rowCount: number;
+}
+
 export interface RecordRow {
   id: string;
   tableId: string;

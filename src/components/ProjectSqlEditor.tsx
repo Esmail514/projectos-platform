@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Language } from "@/lib/i18n";
-import type { Project } from "@/types";
+import type { NativeTableInfo, Project } from "@/types";
 
 const example =
   "CREATE TABLE products (\n  name TEXT NOT NULL,\n  price DECIMAL NOT NULL,\n  active BOOLEAN,\n  attributes JSON\n);";
 type StatementResult =
-  | { changes: number }
+  | { changes: number; command?: string; statement?: string }
   | { columns: string[]; rows: unknown[][]; truncated: boolean };
+const ROW_COMMANDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"]);
 
 const labels = {
   ar: {
@@ -30,6 +31,12 @@ const labels = {
     nativeHelp:
       "نفّذ الاستعلامات والتعديلات على مخطط PostgreSQL المستقل لهذا المشروع. يُنفّذ كل تشغيل كوحدة واحدة، والحد المعروض 100 صف لكل نتيجة، وما يصل إلى 20 أمرًا في التشغيل الواحد.",
     changed: "الصفوف المتأثرة",
+    executed: "تم التنفيذ",
+    tablesTitle: "جداول PostgreSQL الحالية",
+    noTables: "لا توجد جداول بعد. أنشئ جدولًا عبر المحرّر أعلاه ليظهر هنا وفي تبويب الجداول.",
+    openTables: "فتح في الجداول",
+    rowsLabel: "صف",
+    previewAction: "عرض البيانات",
     truncated: "تُعرض أول 100 نتيجة.",
     failedNative: "رفض محرك PostgreSQL الأمر.",
     unsaved: "تغييرات غير محفوظة",
@@ -64,6 +71,12 @@ const labels = {
     nativeHelp:
       "Run queries and mutations against this project's independent PostgreSQL schema. Each run is committed atomically. Displays up to 100 rows per result and accepts up to 20 statements per run.",
     changed: "Affected rows",
+    executed: "Executed",
+    tablesTitle: "Current PostgreSQL tables",
+    noTables: "No tables yet. Create a table above to see it here and in the Tables tab.",
+    openTables: "Open in Tables",
+    rowsLabel: "rows",
+    previewAction: "Preview rows",
     truncated: "Showing the first 100 results.",
     failedNative: "PostgreSQL could not complete the command.",
     unsaved: "Unsaved changes",
@@ -115,10 +128,34 @@ export function ProjectSqlEditor({
   const [error, setError] = useState<keyof typeof copy.errors | null>(null);
   const [statements, setStatements] = useState<StatementResult[] | null>(null);
   const [nativeError, setNativeError] = useState<string | null>(null);
+  const [nativeTables, setNativeTables] = useState<NativeTableInfo[]>([]);
+  const [loadingTables, setLoadingTables] = useState(true);
   const pagesUrl = `/api/v1/projects/${encodeURIComponent(project.id)}/sql-pages`;
+  const tablesUrl = `/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`;
   const page = pages.find((item) => item.slot === slot);
   const query = drafts[slot] ?? page?.query ?? example;
   const pageBusy = loadingPages || changingPage || pending;
+
+  const loadNativeTables = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const response = await fetch(tablesUrl, { signal });
+      if (!response.ok) return;
+      const data = (await response.json()) as { tables?: NativeTableInfo[] };
+      if (!signal?.aborted && Array.isArray(data.tables)) {
+        setNativeTables(data.tables);
+      }
+    } catch {
+      // Optional table preview
+    } finally {
+      if (!signal?.aborted) setLoadingTables(false);
+    }
+  }, [tablesUrl]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadNativeTables(controller.signal);
+    return () => controller.abort();
+  }, [loadNativeTables]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -185,9 +222,8 @@ export function ProjectSqlEditor({
     }
   }
 
-  async function execute(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pageBusy || !canRunNative || !query.trim()) return;
+  async function runSqlText(sqlText: string) {
+    if (pageBusy || !canRunNative || !sqlText.trim()) return;
     setPending(true);
     setError(null);
     setStatements(null);
@@ -198,7 +234,7 @@ export function ProjectSqlEditor({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sql: query }),
+          body: JSON.stringify({ sql: sqlText }),
         },
       );
       const result = (await response.json().catch(() => null)) as {
@@ -222,6 +258,7 @@ export function ProjectSqlEditor({
       }
       if (Array.isArray(result?.results)) {
         setStatements(result.results as StatementResult[]);
+        void loadNativeTables();
       } else {
         setError("failed");
       }
@@ -230,6 +267,11 @@ export function ProjectSqlEditor({
     } finally {
       setPending(false);
     }
+  }
+
+  function execute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runSqlText(query);
   }
 
   return (
@@ -388,7 +430,18 @@ export function ProjectSqlEditor({
             <div key={index} className="min-w-0 space-y-2">
               {"changes" in item ? (
                 <p className="rounded-lg bg-cyber-dark px-3 py-2 text-sm text-slate-300">
-                  {copy.changed} · {item.changes}
+                  {!item.command || ROW_COMMANDS.has(item.command) ? (
+                    <>
+                      {copy.changed} · {item.changes}
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-emerald-300">{copy.executed}</span> ·{" "}
+                      <code dir="ltr" className="font-mono text-xs text-slate-200">
+                        {item.statement || item.command}
+                      </code>
+                    </>
+                  )}
                 </p>
               ) : (
                 <>
@@ -430,6 +483,70 @@ export function ProjectSqlEditor({
           ))}
         </section>
       )}
+      <section className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold text-white">
+            {copy.tablesTitle}{" "}
+            <span className="ms-1 text-sm font-normal text-slate-300">{nativeTables.length}</span>
+          </h2>
+          <a
+            href="#tables"
+            className="inline-flex min-h-9 items-center rounded-lg border border-cyber-border px-3 text-xs font-medium text-sky-300 hover:bg-cyber-dark"
+          >
+            {copy.openTables}
+          </a>
+        </div>
+        {loadingTables ? (
+          <p className="text-sm text-slate-400">{copy.loadPages}</p>
+        ) : nativeTables.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-cyber-border p-3 text-sm text-slate-400">
+            {copy.noTables}
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {nativeTables.map((table) => (
+              <div
+                key={table.name}
+                className="flex flex-col justify-between gap-2 rounded-lg border border-cyber-border bg-cyber-dark p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <code dir="ltr" className="font-mono text-sm font-semibold text-emerald-300">
+                    {table.name}
+                  </code>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">
+                      {table.rowCount} {copy.rowsLabel}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={pageBusy || !canRunNative}
+                      onClick={() => {
+                        const previewSql = `SELECT * FROM "${table.name.replaceAll('"', '""')}" LIMIT 50;`;
+                        setDrafts({ ...drafts, [slot]: previewSql });
+                        void runSqlText(previewSql);
+                      }}
+                      className="rounded border border-cyber-border px-2 py-1 text-xs text-slate-200 hover:bg-cyber-card disabled:opacity-50"
+                    >
+                      {copy.previewAction}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5" dir="ltr">
+                  {table.columns.map((col) => (
+                    <span
+                      key={col.name}
+                      className="rounded bg-cyber-card px-2 py-0.5 font-mono text-[11px] text-slate-300"
+                    >
+                      {col.name}: <span className="text-sky-300">{col.type}</span>
+                      {col.isPrimary ? " · PK" : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </section>
   );
 }

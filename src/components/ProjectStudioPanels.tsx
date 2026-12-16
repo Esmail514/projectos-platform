@@ -25,7 +25,7 @@ import { ProjectEmail } from "@/components/ProjectEmail";
 
 import { type Language } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
-import type { Project, ProjectApiKeyItem, SystemVitals, TelemetryStats, User } from "@/types";
+import type { NativeTableInfo, Project, ProjectApiKeyItem, SystemVitals, TelemetryStats, User } from "@/types";
 
 export function ProjectDatabaseView({
   lang,
@@ -39,26 +39,19 @@ export function ProjectDatabaseView({
   onCreateTable?: () => void;
 }) {
   const ar = lang === "ar";
-  const [nativeTables, setNativeTables] = useState<{ name: string; type: string }[] | null>(null);
+  const [nativeTables, setNativeTables] = useState<NativeTableInfo[] | null>(null);
   const [nativeError, setNativeError] = useState(false);
 
   useEffect(() => {
-    if (!canRunNative) return;
     const controller = new AbortController();
-    fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-sql`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`, {
       signal: controller.signal,
-      body: JSON.stringify({
-        sql: "SELECT table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema = current_schema() AND table_name NOT LIKE '__projectos_%' ORDER BY table_name;",
-      }),
     })
       .then(async (res) => {
         if (!res.ok) throw new Error("Failed");
-        const data = await res.json();
-        const rows = (data.results?.[0]?.rows ?? []) as [string, string][];
+        const data = (await res.json()) as { tables?: NativeTableInfo[] };
         if (!controller.signal.aborted) {
-          setNativeTables(rows.map(([name, type]) => ({ name, type })));
+          setNativeTables(Array.isArray(data.tables) ? data.tables : []);
         }
       })
       .catch(() => {
@@ -152,13 +145,7 @@ export function ProjectDatabaseView({
               POSTGRESQL
             </span>
           </div>
-          {!canRunNative ? (
-            <p className="text-sm text-slate-400">
-              {ar
-                ? "صلاحية تنفيذ SQL مطلوبة لاستعراض مخطط PostgreSQL المعزول."
-                : "Native SQL permissions are required to inspect PostgreSQL objects."}
-            </p>
-          ) : nativeError ? (
+          {nativeError ? (
             <p className="text-sm text-rose-300">
               {ar ? "تعذّر قراءة جداول PostgreSQL." : "Could not inspect PostgreSQL tables."}
             </p>
@@ -175,13 +162,13 @@ export function ProjectDatabaseView({
               {nativeTables.map((item) => (
                 <li
                   key={item.name}
-                  className="flex items-center justify-between rounded-lg border border-cyber-border bg-cyber-card px-3.5 py-2.5 text-sm"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-cyber-border bg-cyber-card px-3.5 py-2.5 text-sm"
                 >
-                  <code dir="ltr" className="font-mono text-emerald-300">
+                  <a href="#tables" dir="ltr" className="font-mono font-semibold text-emerald-300 hover:underline">
                     {item.name}
-                  </code>
-                  <span className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-xs text-slate-400">
-                    {item.type}
+                  </a>
+                  <span className="rounded bg-cyber-dark px-2 py-0.5 font-mono text-xs text-slate-300">
+                    {item.columns.length} {ar ? "حقول" : "cols"} · {item.rowCount} {ar ? "صف" : "rows"}
                   </span>
                 </li>
               ))}

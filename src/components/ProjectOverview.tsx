@@ -67,6 +67,7 @@ export function ProjectOverview({ lang, project }: Props) {
   const [keysCount, setKeysCount] = useState<number | null>(null);
   const [imagesCount, setImagesCount] = useState<number | null>(null);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [nativeTablesSummary, setNativeTablesSummary] = useState<{ count: number; rows: number } | null>(null);
   const [origin, setOrigin] = useState("");
 
   const vitalsUrl = `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}&period=${timeframe}`;
@@ -84,7 +85,10 @@ export function ProjectOverview({ lang, project }: Props) {
       fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
         r.ok ? r.json() : null,
       ),
-    ]).then(([keysRes, imagesRes, emailRes]) => {
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`, { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null,
+      ),
+    ]).then(([keysRes, imagesRes, emailRes, nativeRes]) => {
       if (controller.signal.aborted) return;
       if (keysRes.status === "fulfilled" && keysRes.value?.keys) {
         setKeysCount((keysRes.value.keys as ProjectApiKeyItem[]).length);
@@ -94,6 +98,13 @@ export function ProjectOverview({ lang, project }: Props) {
       }
       if (emailRes.status === "fulfilled" && typeof emailRes.value?.configured === "boolean") {
         setSmtpConfigured(emailRes.value.configured);
+      }
+      if (nativeRes.status === "fulfilled" && Array.isArray(nativeRes.value?.tables)) {
+        const list = nativeRes.value.tables as { rowCount?: number }[];
+        setNativeTablesSummary({
+          count: list.length,
+          rows: list.reduce((sum, item) => sum + (item.rowCount ?? 0), 0),
+        });
       }
     });
     return () => controller.abort();
@@ -112,11 +123,12 @@ export function ProjectOverview({ lang, project }: Props) {
     }
   };
 
-  const tablesCount = project.tables?.length ?? 0;
-  const totalRecords = (project.tables ?? []).reduce(
-    (sum, table) => sum + ((table as { _count?: { records?: number } })._count?.records ?? 0),
-    0,
-  );
+  const tablesCount = (project.tables?.length ?? 0) + (nativeTablesSummary?.count ?? 0);
+  const totalRecords =
+    (project.tables ?? []).reduce(
+      (sum, table) => sum + ((table as { _count?: { records?: number } })._count?.records ?? 0),
+      0,
+    ) + (nativeTablesSummary?.rows ?? 0);
   const vitals = vitalsData?.vitals;
   const stats = vitalsData?.period === timeframe && errorStatus === null ? vitalsData.stats : undefined;
   const totalRequests = stats?.totalRequests ?? "—";

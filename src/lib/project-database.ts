@@ -2,6 +2,21 @@ import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { bumpCacheVersion, cacheKey, cacheRemember, cacheVersion, schemaCacheVersion } from "./cache";
 
+export type NativeTableColumn = {
+  name: string;
+  type: string;
+  nullable: boolean;
+  hasDefault: boolean;
+  isPrimary: boolean;
+};
+
+export type NativeTableInfo = {
+  name: string;
+  columns: NativeTableColumn[];
+  pk: string[];
+  rowCount: number;
+};
+
 type DatabaseAction =
   | { action: "sql"; sql: string }
   | { action: "image-list" }
@@ -177,7 +192,7 @@ function splitStatements(sql: string) {
   return statements.filter(Boolean);
 }
 
-function leadingWords(statement: string) {
+function stripLeadingTrivia(statement: string) {
   let i = 0;
   const n = statement.length;
   while (i < n) {
@@ -190,13 +205,25 @@ function leadingWords(statement: string) {
       i = end === -1 ? n : end + 2;
     } else break;
   }
+  return statement.slice(i);
+}
+
+function leadingWords(statement: string) {
   return (
-    statement
-      .slice(i)
+    stripLeadingTrivia(statement)
       .match(/^[A-Za-z]+(?:\s+[A-Za-z]+)?/)?.[0]
       ?.toUpperCase()
       .split(/\s+/) ?? []
   );
+}
+
+function statementSummary(statement: string) {
+  const cleaned = stripLeadingTrivia(statement)
+    .replace(/\s+/g, " ")
+    .replace(/;$/, "")
+    .trim();
+  const head = cleaned.split("(")[0].trim();
+  return head.length > 72 ? head.slice(0, 72) + "…" : head;
 }
 
 const forbiddenFirst = new Set([
@@ -356,7 +383,12 @@ async function executeBatch(client: PoolClient, sql: string, role: string) {
     const result = await client.query({ text: statement, rowMode: "array" });
     await assertProjectRole(client, role);
     if (!result.fields?.length) {
-      results.push({ changes: Math.max(0, result.rowCount ?? 0) });
+      const command = (result.command || leadingWords(statement)[0] || "OK").toUpperCase();
+      results.push({
+        changes: Math.max(0, result.rowCount ?? 0),
+        command,
+        statement: statementSummary(statement),
+      });
       continue;
     }
     const columns = result.fields.map((field) => field.name);
@@ -516,8 +548,9 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0)
         throw new ProjectDatabaseError("Invalid page.");
       const projection = columns.map(quoteIdent).join(",");
+      const orderBy = description.pk.length ? ` ORDER BY ${description.pk.map(quoteIdent).join(",")} ASC` : "";
       const [rows, count] = await Promise.all([
-        client.query(`SELECT ${projection} FROM ${target} LIMIT $1 OFFSET $2`, [limit, offset]),
+        client.query(`SELECT ${projection} FROM ${target}${orderBy} LIMIT $1 OFFSET $2`, [limit, offset]),
         client.query<{ total: number }>(`SELECT count(*)::int AS total FROM ${target}`),
       ]);
       return { data: rows.rows, total: count.rows[0]?.total ?? 0 } as T;
@@ -564,6 +597,104 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
     const result = await client.query(`DELETE FROM ${target} WHERE ${quoteIdent(primaryKey)}=$1`, [input.id]);
     return { changes: Math.max(0, result.rowCount ?? 0) } as T;
   });
+}
+
+export async function listProjectTables(
+  projectId: string,
+  allowedTables?: string[] | null,
+): Promise<NativeTableInfo[]> {
+  const { schema } = projectSchemaNames(projectId);
+  const allowedSet = allowedTables?.length ? new Set(allowedTables) : null;
+  return withProjectRole(projectId, async (client) => {
+    const { rows: tableRows } = await client.query<{ name: string }>(
+      `SELECT c.relname AS name
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname=$1 AND c.relkind IN ('r','p') AND NOT c.relispartition AND c.relname<>$2
+       ORDER BY c.relname`,
+      [schema, IMAGE_TABLE],
+    );
+    const visibleNames = tableRows
+      .map((row) => row.name)
+      .filter((name) => !allowedSet || allowedSet.has(name));
+    if (!visibleNames.length) return [];
+
+    const [{ rows: columnRows }, { rows: pkRows }] = await Promise.all([
+      client.query<{
+        tableName: string;
+        name: string;
+        type: string;
+        nullable: boolean;
+        hasDefault: boolean;
+      }>(
+        `SELECT c.relname AS "tableName", a.attname AS name,
+                format_type(a.atttypid, a.atttypmod) AS type,
+                NOT a.attnotnull AS nullable,
+                (a.atthasdef OR a.attidentity <> '') AS "hasDefault"
+         FROM pg_attribute a
+         JOIN pg_class c ON c.oid=a.attrelid
+         JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relname = ANY($2::text[]) AND a.attnum>0 AND NOT a.attisdropped
+         ORDER BY c.relname, a.attnum`,
+        [schema, visibleNames],
+      ),
+      client.query<{ tableName: string; name: string }>(
+        `SELECT c.relname AS "tableName", a.attname AS name
+         FROM pg_index i
+         JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey)
+         JOIN pg_class c ON c.oid=i.indrelid
+         JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relname = ANY($2::text[]) AND i.indisprimary
+         ORDER BY c.relname, array_position(i.indkey::smallint[], a.attnum::smallint)`,
+        [schema, visibleNames],
+      ),
+    ]);
+
+    const pkMap = new Map<string, string[]>();
+    for (const row of pkRows) {
+      const list = pkMap.get(row.tableName) ?? [];
+      list.push(row.name);
+      pkMap.set(row.tableName, list);
+    }
+
+    const colMap = new Map<string, NativeTableColumn[]>();
+    for (const row of columnRows) {
+      if (row.type.includes("bytea")) continue;
+      const list = colMap.get(row.tableName) ?? [];
+      const pk = pkMap.get(row.tableName) ?? [];
+      list.push({
+        name: row.name,
+        type: row.type,
+        nullable: row.nullable,
+        hasDefault: row.hasDefault,
+        isPrimary: pk.includes(row.name),
+      });
+      colMap.set(row.tableName, list);
+    }
+
+    const result: NativeTableInfo[] = [];
+    for (const name of visibleNames) {
+      const countRes = await client.query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM ${quoteIdent(schema)}.${quoteIdent(name)}`,
+      );
+      result.push({
+        name,
+        columns: colMap.get(name) ?? [],
+        pk: pkMap.get(name) ?? [],
+        rowCount: countRes.rows[0]?.total ?? 0,
+      });
+    }
+    return result;
+  });
+}
+
+export async function describeProjectTable(
+  projectId: string,
+  tableName: string,
+): Promise<NativeTableInfo | null> {
+  const table = tableIdentifier(tableName);
+  const list = await listProjectTables(projectId, [table]);
+  return list[0] ?? null;
 }
 
 export async function adoptProjectSchema(projectId: string) {
