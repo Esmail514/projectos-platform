@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { requireUser } from "@/lib/auth";
+import { cacheGet, cacheKey, cacheSet, cacheVersion, nativeCacheVersion } from "@/lib/cache";
 import { prisma } from "@/lib/db";
-import { sqliteTool } from "@/lib/project-files";
+import { projectStore } from "@/lib/project-database";
 import { json, failure, check, audit } from "@/lib/service";
 import { trackProjectResponse } from "@/lib/project-api-telemetry";
 async function handler(req: NextRequest, { params }: { params: Promise<{ projectId: string; table: string }> }) {
@@ -15,11 +16,22 @@ async function handler(req: NextRequest, { params }: { params: Promise<{ project
         { projectId },
       );
       if (auth.error) return auth.error;
-      const policy = await prisma.resource.findUnique({
-        where: { projectId_kind_name: { projectId, kind: "native", name: table } },
-      });
-      check(policy, "Not found", 404);
-      const { columns, methods, publicRead } = JSON.parse(policy.value);
+      const policyKey = cacheKey(
+        "native-policy",
+        await cacheVersion(nativeCacheVersion(projectId)),
+        projectId,
+        table,
+      );
+      let policyValue = await cacheGet<string | null>(policyKey);
+      if (policyValue === undefined) {
+        const policy = await prisma.resource.findUnique({
+          where: { projectId_kind_name: { projectId, kind: "native", name: table } },
+        });
+        policyValue = policy?.value ?? null;
+        await cacheSet(policyKey, policyValue, policy ? 60_000 : 5_000);
+      }
+      check(policyValue, "Not found", 404);
+      const { columns, methods, publicRead } = JSON.parse(policyValue);
       check(
         methods.includes(method) &&
           (!auth.user.allowedTables || auth.user.allowedTables.includes(table)) &&
@@ -38,7 +50,7 @@ async function handler(req: NextRequest, { params }: { params: Promise<{ project
           !Array.isArray(values) &&
           Object.keys(values).every((k) => columns.includes(k)),
       );
-      const out = await sqliteTool<{ changes?: number }>(projectId, {
+      const out = await projectStore<{ changes?: number }>(projectId, {
         action: method,
         table,
         columns,

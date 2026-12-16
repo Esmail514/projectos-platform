@@ -1,5 +1,5 @@
 import { validateRow, AutoApiError } from "@/lib/auto-api-engine";
-import { readableTables } from "@/lib/access";
+import { invalidateProjectTables, tablesForProject } from "@/lib/catalog-cache";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -12,14 +12,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     const { projectId } = await params;
     const auth = await requireUser(req, undefined, { projectId });
     if (auth.error) return auth.error;
-    const tables = await prisma.tableSchema.findMany({
-      where: { projectId, ...readableTables(auth.user) },
-      include: {
-        columns: true,
-        _count: { select: { records: true } },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const tables = (await tablesForProject(projectId)).filter(
+      (table) =>
+        (!auth.user.allowedTables || auth.user.allowedTables.includes(table.name)) &&
+        (auth.user.keyType !== "publishable" || table.publicRead),
+    );
     return NextResponse.json({ success: true, tables });
   } catch {
     return NextResponse.json({ success: false, error: "Could not load tables" }, { status: 500 });
@@ -137,6 +134,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
       return created;
     });
 
+    await invalidateProjectTables(projectId);
     return NextResponse.json({ success: true, table }, { status: 201 });
   } catch (error) {
     if (error instanceof AutoApiError) return NextResponse.json({ error: error.message }, { status: error.status });

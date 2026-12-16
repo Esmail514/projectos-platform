@@ -10,6 +10,15 @@ import { nextRun, report, validateJob } from "@/lib/jobs";
 import { available, syncSource } from "@/lib/connectors";
 import { advise, importPosts, insights } from "@/lib/intelligence";
 import { unseal } from "@/lib/vault";
+import {
+  API_KEYS_CACHE_VERSION,
+  APP_SESSIONS_CACHE_VERSION,
+  bumpCacheVersion,
+  invalidateUserCache,
+  nativeCacheVersion,
+  projectCacheVersion,
+} from "@/lib/cache";
+import { invalidateProjectListCaches, invalidateProjectTables } from "@/lib/catalog-cache";
 
 type Context = { params: Promise<{ projectId: string; service: string }> };
 const environment = (v: unknown) => {
@@ -128,13 +137,18 @@ async function handler(req: NextRequest, { params }: Context) {
       if (service === "team") {
         check(owner, "Owner required", 403);
         if (q.has("invite")) await prisma.invitation.delete({ where: { id, projectId } });
-        else await prisma.membership.deleteMany({ where: { projectId, userId: id, role: { not: "OWNER" } } });
+        else {
+          await prisma.membership.deleteMany({ where: { projectId, userId: id, role: { not: "OWNER" } } });
+          await bumpCacheVersion(projectCacheVersion(projectId));
+          await invalidateUserCache(id);
+        }
       } else if (service === "jobs") await prisma.job.delete({ where: { id, projectId, leaseId: null } });
       else if (service === "backups") await removeBackup(projectId, id);
       else if (service === "posts") await prisma.post.delete({ where: { id, projectId } });
       else {
         check(kinds.includes(service), "Not found", 404);
         await prisma.resource.delete({ where: { id, projectId, kind: service } });
+        if (service === "native") await bumpCacheVersion(nativeCacheVersion(projectId));
       }
       await audit(projectId, actorId, service.toUpperCase() + "_DELETE", id);
       return json({ success: true });
@@ -189,6 +203,9 @@ async function handler(req: NextRequest, { params }: Context) {
             environment: environment(body.environment),
           },
         });
+        await bumpCacheVersion(projectCacheVersion(projectId));
+        await bumpCacheVersion(API_KEYS_CACHE_VERSION);
+        await invalidateProjectListCaches(projectId);
         await log("PROJECT_UPDATE", status);
         return json(result);
       }
@@ -204,12 +221,15 @@ async function handler(req: NextRequest, { params }: Context) {
                 allowed.length <= 100 &&
                 allowed.every((t) => typeof t === "string" && /^[a-zA-Z0-9_]{1,63}$/.test(t)),
             );
+          const memberId = field(body.id);
           const member = await prisma.membership.updateMany({
-            where: { projectId, userId: field(body.id), role: { not: "OWNER" } },
+            where: { projectId, userId: memberId, role: { not: "OWNER" } },
             data: { role, allowedTables: role === "ADMIN" || !allowed?.length ? null : JSON.stringify(allowed) },
           });
           check(member.count, "Member not found", 404);
-          await log("MEMBERSHIP_UPDATE", body.id + " · " + role);
+          await bumpCacheVersion(projectCacheVersion(projectId));
+          await invalidateUserCache(memberId);
+          await log("MEMBERSHIP_UPDATE", memberId + " · " + role);
           return json({ success: true });
         }
         const email = emailField(body.email);
@@ -249,7 +269,9 @@ async function handler(req: NextRequest, { params }: Context) {
           return json(result);
         }
         check(action === "visibility" || action === "column");
-        return json(await alterCatalog(projectId, actorId, body));
+        const updated = await alterCatalog(projectId, actorId, body);
+        await invalidateProjectTables(projectId);
+        return json(updated);
       }
       case "users": {
         if (action === "registration") {
@@ -261,6 +283,7 @@ async function handler(req: NextRequest, { params }: Context) {
             prisma.appUser.update({ where: { projectId, id }, data: { active: body.active === true } }),
             prisma.appSession.deleteMany({ where: { userId: id } }),
           ]);
+          await bumpCacheVersion(APP_SESSIONS_CACHE_VERSION);
           await log("APP_USER_STATUS", id);
         }
         return json({ success: true });

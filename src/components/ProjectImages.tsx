@@ -83,8 +83,8 @@ export function ProjectImages({
         </h1>
         <p className="mt-2 text-sm text-slate-300">
           {ar
-            ? "تُحفَظ الصور داخل قاعدة SQLite الخاصة بالمشروع. الصيغ المدعومة PNG وJPEG وWebP حتى 3 ميغابايت."
-            : "Images are stored in the project's SQLite database. Upload PNG, JPEG, or WebP up to 3 MB."}
+            ? "تُحفَظ الصور داخل مخطط PostgreSQL الخاص بالمشروع. الصيغ المدعومة PNG وJPEG وWebP حتى 3 ميغابايت."
+            : "Images are stored in the project's PostgreSQL schema. Upload PNG, JPEG, or WebP up to 3 MB."}
         </p>
       </header>
       {canUpload && (

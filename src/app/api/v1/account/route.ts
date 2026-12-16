@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getBearerToken, requireUser, verifyPassword } from "@/lib/auth";
 import { authenticator, throttled, verifyOtp } from "@/lib/account";
 import { digest, seal, unseal } from "@/lib/vault";
+import { bumpCacheVersion, invalidateUserCache, projectCacheVersion } from "@/lib/cache";
 
 const fail = (status = 400) => NextResponse.json({ error: "Check credentials or invitation" }, { status });
 async function account(req: NextRequest) {
@@ -49,13 +50,16 @@ export async function POST(req: NextRequest) {
   const { action, id, password, otp } = (await req.json().catch(() => ({}))) ?? {};
   if (action === "revoke" && typeof id === "string") {
     await prisma.session.deleteMany({ where: { id, userId: user.id, token: { not: hash } } });
+    await invalidateUserCache(user.id);
   } else if (["accept", "decline"].includes(action) && typeof id === "string") {
+    let acceptedProjectId: string | null = null;
     const ok = await prisma.$transaction(async (tx) => {
       const invite = await tx.invitation.findFirst({ where: { id, email: user.email, expiresAt: { gt: new Date() } } });
       if (!invite) return false;
       await tx.invitation.delete({ where: { id } });
       if (action === "accept") {
         const { projectId, role } = invite;
+        acceptedProjectId = projectId;
         await tx.membership.upsert({
           where: { projectId_userId: { projectId, userId: user.id } },
           create: { projectId, userId: user.id, role },
@@ -68,6 +72,8 @@ export async function POST(req: NextRequest) {
       return true;
     });
     if (!ok) return fail(404);
+    if (acceptedProjectId) await bumpCacheVersion(projectCacheVersion(acceptedProjectId));
+    await invalidateUserCache(user.id);
   } else {
     if (
       throttled(user.id) ||
@@ -104,6 +110,7 @@ export async function POST(req: NextRequest) {
         data: { actorId: user.id, target: user.email, action: enable ? "MFA_ENABLE" : "MFA_DISABLE" },
       }),
     ]);
+    await invalidateUserCache(user.id);
   }
   return NextResponse.json({ success: true });
 }

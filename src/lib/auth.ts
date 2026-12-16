@@ -3,6 +3,17 @@ import crypto from "crypto";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "./db";
+import {
+  API_KEYS_CACHE_VERSION,
+  cacheDelete,
+  cacheGet,
+  cacheKey,
+  cacheSet,
+  cacheSetIfAbsent,
+  cacheVersion,
+  projectCacheVersion,
+  userCacheVersion,
+} from "./cache";
 import { Permission, User, UserRole } from "@/types";
 
 // Role-based Default Permissions Matrix
@@ -209,20 +220,62 @@ export function getBearerToken(req: NextRequest) {
   return req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
 }
 
-async function resolveProjectApiKey(
-  rawKey: string,
-  projectId?: string,
-): Promise<{
-  user: User | null;
-  permissions: Record<Permission, boolean>;
-}> {
-  if (!projectId) {
-    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+const SESSION_CACHE_TTL_MS = 5 * 60_000;
+const PROJECT_MEMBERSHIP_CACHE_TTL_MS = 60_000;
+const PROJECT_API_KEY_CACHE_TTL_MS = 30_000;
+const PROJECT_API_KEY_MISS_TTL_MS = 10_000;
+const API_KEY_TOUCH_TTL_MS = 5 * 60_000;
+
+type CachedAuthUser = { user: User; version: number };
+
+const publicUserSelect = {
+  id: true,
+  email: true,
+  name: true,
+  role: true,
+  isActive: true,
+  permissions: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+type AuthResult = { user: User | null; permissions: Record<Permission, boolean> };
+
+function anonymous(): AuthResult {
+  return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+}
+
+function cachedSessionHit(cached: CachedAuthUser, version: number): AuthResult | null {
+  if (cached.version !== version) return null;
+  return { user: cached.user, permissions: getUserPermissions(cached.user) };
+}
+
+async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise<AuthResult> {
+  if (!projectId) return anonymous();
+  const keyHash = hashProjectApiKey(rawKey);
+  const version = await cacheVersion(API_KEYS_CACHE_VERSION);
+  const cacheId = cacheKey("auth", "project-key", version, keyHash);
+  type ProjectKeyRecord = {
+    id: string;
+    projectId: string;
+    name: string;
+    keyType: string;
+    allowedTables: string | null;
+    isActive: boolean;
+    expiresAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    project: { id: string; status: string };
+  };
+
+  let record = await cacheGet<ProjectKeyRecord | null>(cacheId);
+  if (record === undefined) {
+    record = await prisma.projectApiKey.findUnique({
+      where: { keyHash },
+      include: { project: { select: { id: true, status: true } } },
+    });
+    await cacheSet(cacheId, record, record ? PROJECT_API_KEY_CACHE_TTL_MS : PROJECT_API_KEY_MISS_TTL_MS);
   }
-  const record = await prisma.projectApiKey.findUnique({
-    where: { keyHash: hashProjectApiKey(rawKey) },
-    include: { project: { select: { id: true, status: true } } },
-  });
   if (
     !record ||
     !record.isActive ||
@@ -230,9 +283,12 @@ async function resolveProjectApiKey(
     record.project.status !== "active" ||
     (record.expiresAt && record.expiresAt <= new Date())
   ) {
-    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+    return anonymous();
   }
-  void prisma.projectApiKey.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
+  // Throttle the "last used" write: at most once every five minutes per key.
+  if (await cacheSetIfAbsent(cacheKey("auth", "project-key-touch", record.id), "1", API_KEY_TOUCH_TTL_MS)) {
+    void prisma.projectApiKey.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
+  }
 
   const permissions = getProjectKeyPermissions(record.keyType);
   if (record.allowedTables) {
@@ -258,6 +314,46 @@ async function resolveProjectApiKey(
   };
 }
 
+async function resolveUserApiKey(rawKey: string): Promise<AuthResult> {
+  const hash = digest(rawKey);
+  const cacheId = cacheKey("auth", "user-key", hash);
+  const cached = await cacheGet<CachedAuthUser>(cacheId);
+  if (cached) {
+    const hit = cachedSessionHit(cached, await cacheVersion(userCacheVersion(cached.user.id)));
+    if (hit) return hit;
+  }
+  const user = await prisma.user.findUnique({ where: { apiKey: hash, isActive: true }, select: publicUserSelect });
+  if (!user) {
+    await cacheDelete(cacheId);
+    return anonymous();
+  }
+  const version = await cacheVersion(userCacheVersion(user.id));
+  await cacheSet(cacheId, { user, version }, SESSION_CACHE_TTL_MS);
+  return { user: user as unknown as User, permissions: getUserPermissions(user) };
+}
+
+async function resolveSession(token: string): Promise<AuthResult> {
+  const hash = digest(token);
+  const cacheId = cacheKey("auth", "session", hash);
+  const cached = await cacheGet<CachedAuthUser>(cacheId);
+  if (cached) {
+    const hit = cachedSessionHit(cached, await cacheVersion(userCacheVersion(cached.user.id)));
+    if (hit) return hit;
+  }
+  const session = await prisma.session.findUnique({
+    where: { token: hash },
+    include: { user: { select: publicUserSelect } },
+  });
+  if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+    await cacheDelete(cacheId);
+    return anonymous();
+  }
+  const version = await cacheVersion(userCacheVersion(session.user.id));
+  const ttl = Math.min(SESSION_CACHE_TTL_MS, session.expiresAt.getTime() - Date.now());
+  if (ttl > 0) await cacheSet(cacheId, { user: session.user, version }, ttl);
+  return { user: session.user as unknown as User, permissions: getUserPermissions(session.user) };
+}
+
 // Get Current User from NextRequest (via Cookie, Authorization Bearer, or X-API-Key / apikey)
 export async function getCurrentUser(
   req: NextRequest,
@@ -273,16 +369,7 @@ export async function getCurrentUser(
       if (isProjectApiKeyToken(apiKey)) {
         return await resolveProjectApiKey(apiKey, options?.projectId);
       }
-      const user = await prisma.user.findUnique({
-        where: { apiKey: digest(apiKey), isActive: true },
-      });
-      if (user) {
-        return {
-          user: user as unknown as User,
-          permissions: getUserPermissions(user),
-        };
-      }
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+      return await resolveUserApiKey(apiKey);
     }
 
     const bearerToken = getBearerToken(req);
@@ -291,26 +378,10 @@ export async function getCurrentUser(
     }
 
     const token = bearerToken ?? req.cookies.get("projectos_session")?.value;
-
-    if (!token) {
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-    }
-
-    const session = await prisma.session.findUnique({
-      where: { token: digest(token) },
-      include: { user: true },
-    });
-
-    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
-      return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
-    }
-
-    return {
-      user: session.user as unknown as User,
-      permissions: getUserPermissions(session.user),
-    };
+    if (!token) return anonymous();
+    return await resolveSession(token);
   } catch {
-    return { user: null, permissions: ROLE_DEFAULT_PERMISSIONS.VIEWER };
+    return anonymous();
   }
 }
 
@@ -342,13 +413,28 @@ export async function requireUser(
   const deny = { error: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
   if (user.keyType && (options?.human || options?.admin)) return deny;
   if (options?.projectId && !user.keyType) {
-    const project = await prisma.project.findUnique({
-      where: { id: options.projectId },
-      select: {
-        status: true,
-        memberships: { where: { userId: user.id }, select: { role: true, allowedTables: true } },
-      },
-    });
+    type MembershipScope = {
+      status: string;
+      memberships: { role: string; allowedTables: string | null }[];
+    } | null;
+    const membershipKey = cacheKey(
+      "auth",
+      "membership",
+      await cacheVersion(projectCacheVersion(options.projectId)),
+      options.projectId,
+      user.id,
+    );
+    let project = await cacheGet<MembershipScope>(membershipKey);
+    if (project === undefined) {
+      project = await prisma.project.findUnique({
+        where: { id: options.projectId },
+        select: {
+          status: true,
+          memberships: { where: { userId: user.id }, select: { role: true, allowedTables: true } },
+        },
+      });
+      await cacheSet(membershipKey, project, PROJECT_MEMBERSHIP_CACHE_TTL_MS);
+    }
     const role = user.role === "SUPER_ADMIN" ? "OWNER" : project?.memberships[0]?.role;
     if (!project || !role || (!options.inactive && project.status !== "active")) return deny;
     user = scopeUser(user, role, project.memberships[0]?.allowedTables);

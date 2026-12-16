@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit --incremental false",
     "upgrade": "prisma db push --skip-generate && prisma generate && node --env-file-if-exists=.env --import tsx scripts/upgrade.ts",
     "worker": "node --env-file-if-exists=.env --import tsx scripts/worker.ts",
-    "test": "node --import tsx --test scripts/quality.test.cjs scripts/deploy/release.test.mjs && node scripts/integration.mjs",
+    "test": "node --import tsx --test scripts/quality.test.cjs scripts/cache.test.mjs scripts/deploy/release.test.mjs && node scripts/integration.mjs",
     "init:key": "node --env-file-if-exists=.env scripts/init-key.mjs"
   },
   "dependencies": {
@@ -20,6 +20,7 @@
     "clsx": "^2.1.1",
     "cron-parser": "^5.10.7",
     "exceljs": "^4.4.0",
+    "ioredis": "^6.2.0",
     "lucide-react": "^1.16.0",
     "mysql2": "^3.26.6",
     "next": "^15.2.1",

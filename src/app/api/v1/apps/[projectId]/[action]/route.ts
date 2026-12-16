@@ -5,23 +5,44 @@ import { prisma } from "@/lib/db";
 import { throttled } from "@/lib/account";
 import { digest } from "@/lib/vault";
 import { json, failure, check, emailField, audit } from "@/lib/service";
+import {
+  APP_SESSIONS_CACHE_VERSION,
+  cacheDelete,
+  cacheGet,
+  cacheKey,
+  cacheRemember,
+  cacheSet,
+  cacheVersion,
+} from "@/lib/cache";
 async function handler(req: NextRequest, { params }: { params: Promise<{ projectId: string; action: string }> }) {
   try {
     const { projectId, action } = await params;
     check(
-      await prisma.project.findUnique({ where: { id: projectId, status: "active" }, select: { id: true } }),
+      await cacheRemember(cacheKey("apps", "project", projectId), 30_000, () =>
+        prisma.project.findUnique({ where: { id: projectId, status: "active" }, select: { id: true } }),
+      ),
       "Not found",
       404,
     );
     if (action === "me" || action === "logout") {
       check(req.method === (action === "me" ? "GET" : "POST"), "Invalid method", 405);
       const hash = digest(getBearerToken(req) ?? "");
-      const session = await prisma.appSession.findFirst({
-        where: { hash, user: { projectId, active: true }, expiresAt: { gt: new Date() } },
-        select: { user: { select: { id: true, email: true } } },
-      });
+      type AppSessionRecord = { user: { id: string; email: string }; expiresAt: Date } | null;
+      const cacheId = cacheKey("apps", "session", await cacheVersion(APP_SESSIONS_CACHE_VERSION), hash);
+      let session = await cacheGet<AppSessionRecord>(cacheId);
+      if (session === undefined) {
+        session = await prisma.appSession.findFirst({
+          where: { hash, user: { projectId, active: true }, expiresAt: { gt: new Date() } },
+          select: { user: { select: { id: true, email: true } }, expiresAt: true },
+        });
+        const ttl = session ? Math.min(60_000, session.expiresAt.getTime() - Date.now()) : 10_000;
+        if (ttl > 0) await cacheSet(cacheId, session, ttl);
+      }
       check(session, "Invalid session", 401);
-      if (action === "logout") await prisma.appSession.deleteMany({ where: { hash } });
+      if (action === "logout") {
+        await prisma.appSession.deleteMany({ where: { hash } });
+        await cacheDelete(cacheId);
+      }
       return json(session.user);
     }
     check(req.method === "POST" && ["register", "login"].includes(action), "Not found", 404);

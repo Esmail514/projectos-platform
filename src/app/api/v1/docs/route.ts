@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
             method.toLowerCase(),
             {
               tags: [proj.name],
-              summary: method + " · SQLite · " + rule.name + " (" + columns.join(", ") + ")",
+              summary: method + " · PostgreSQL · " + rule.name + " (" + columns.join(", ") + ")",
               parameters: ["PATCH", "DELETE"].includes(method)
                 ? [{ name: "id", in: "query", required: true, schema: { type: "string" } }]
                 : [],

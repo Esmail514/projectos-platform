@@ -171,7 +171,7 @@ export function Schema({ project, ar, refresh }: Props) {
         )}
       </Block>
       <Block
-        title={ar ? "إتاحة جدول SQLite عبر REST" : "Publish a SQLite table"}
+        title={ar ? "إتاحة جدول PostgreSQL عبر REST" : "Publish a PostgreSQL table"}
         description={
           ar
             ? "حدّد الأعمدة والعمليات المسموحة. تتطلب عمليات التعديل والحذف مفتاحًا أساسيًا واحدًا."

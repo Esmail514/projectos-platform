@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { AutoApiError } from "./auto-api-engine";
 import { seal } from "./vault";
+import { bumpCacheVersion, nativeCacheVersion } from "./cache";
 export class InputError extends Error {
   constructor(
     message: string,
@@ -43,15 +44,17 @@ export function failure(e: unknown) {
 export async function audit(projectId: string, actorId: string, action: string, target: string) {
   await prisma.auditLog.create({ data: { projectId, actorId, action, target } });
 }
-export function putResource(projectId: string, kind: string, name: string, data: unknown, credential?: string) {
+export async function putResource(projectId: string, kind: string, name: string, data: unknown, credential?: string) {
   const value = JSON.stringify(data);
   const secret = credential ? seal(credential, projectId + ":" + kind + ":" + name) : undefined;
-  return prisma.resource.upsert({
+  const resource = await prisma.resource.upsert({
     where: { projectId_kind_name: { projectId, kind, name } },
     create: { projectId, kind, name, value, secret },
     update: { value, secret },
     select: { id: true, name: true, updatedAt: true },
   });
+  if (kind === "native") await bumpCacheVersion(nativeCacheVersion(projectId));
+  return resource;
 }
 export function resources(projectId: string, kind: string) {
   return prisma.resource

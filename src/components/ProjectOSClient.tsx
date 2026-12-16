@@ -602,7 +602,6 @@ export default function ProjectOSClient() {
                   key={selectedProject.id}
                   lang={lang}
                   project={selectedProject}
-                  onTableCreated={tableCreated}
                   canRunNative={canRunNative}
                 />
               )}

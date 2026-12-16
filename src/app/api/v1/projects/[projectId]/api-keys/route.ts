@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { createProjectApiKeyMaterial, requireUser, type ProjectApiKeyType } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { API_KEYS_CACHE_VERSION, bumpCacheVersion } from "@/lib/cache";
 
 type Context = { params: Promise<{ projectId: string }> };
 
@@ -104,6 +105,7 @@ export async function POST(req: NextRequest, { params }: Context) {
         });
       });
 
+      await bumpCacheVersion(API_KEYS_CACHE_VERSION);
       return NextResponse.json(
         { success: true, keys, issuedKeys },
         { status: Object.keys(issuedKeys).length ? 201 : 200 },
@@ -152,6 +154,7 @@ export async function POST(req: NextRequest, { params }: Context) {
         return { keys };
       });
       if (!result) return NextResponse.json({ success: false, error: "API key not found" }, { status: 404 });
+      await bumpCacheVersion(API_KEYS_CACHE_VERSION);
       return NextResponse.json({
         success: true,
         keys: result.keys,
@@ -215,6 +218,7 @@ export async function POST(req: NextRequest, { params }: Context) {
       return { key, keys };
     });
 
+    await bumpCacheVersion(API_KEYS_CACHE_VERSION);
     return NextResponse.json(
       {
         success: true,
@@ -260,6 +264,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
       });
     });
 
+    await bumpCacheVersion(API_KEYS_CACHE_VERSION);
     return NextResponse.json({ success: true, keys });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {

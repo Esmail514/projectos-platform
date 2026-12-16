@@ -50,7 +50,7 @@ export function ProjectDatabaseView({
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
-        sql: "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE '__projectos_%' AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+        sql: "SELECT table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema = current_schema() AND table_name NOT LIKE '__projectos_%' ORDER BY table_name;",
       }),
     })
       .then(async (res) => {
@@ -79,8 +79,8 @@ export function ProjectDatabaseView({
           </h1>
           <p className="mt-1 text-sm text-slate-400">
             {ar
-              ? "استعرض الجداول الافتراضية وجداول قاعدة SQLite المعزولة لهذا المشروع."
-              : "Inspect virtual catalog tables and this project's isolated SQLite database."}
+              ? "استعرض الجداول الافتراضية وجداول مخطط PostgreSQL المعزول لهذا المشروع."
+              : "Inspect virtual catalog tables and this project's isolated PostgreSQL schema."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -147,28 +147,28 @@ export function ProjectDatabaseView({
 
         <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-dark p-5">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-white">{ar ? "قاعدة SQLite المعزولة" : "Isolated Project SQLite"}</h2>
+            <h2 className="font-semibold text-white">{ar ? "مخطط PostgreSQL المعزول" : "Isolated Project PostgreSQL"}</h2>
             <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-              SQLITE
+              POSTGRESQL
             </span>
           </div>
           {!canRunNative ? (
             <p className="text-sm text-slate-400">
               {ar
-                ? "صلاحية تنفيذ SQL مطلوبة لاستعراض جداول SQLite المعزولة."
-                : "Native SQL permissions are required to inspect SQLite objects."}
+                ? "صلاحية تنفيذ SQL مطلوبة لاستعراض مخطط PostgreSQL المعزول."
+                : "Native SQL permissions are required to inspect PostgreSQL objects."}
             </p>
           ) : nativeError ? (
             <p className="text-sm text-rose-300">
-              {ar ? "تعذّر قراءة جداول SQLite." : "Could not inspect isolated SQLite tables."}
+              {ar ? "تعذّر قراءة جداول PostgreSQL." : "Could not inspect PostgreSQL tables."}
             </p>
           ) : !nativeTables ? (
-            <p className="text-sm text-slate-400">{ar ? "جارٍ فحص قاعدة SQLite…" : "Inspecting SQLite database…"}</p>
+            <p className="text-sm text-slate-400">{ar ? "جارٍ فحص مخطط PostgreSQL…" : "Inspecting PostgreSQL schema…"}</p>
           ) : nativeTables.length === 0 ? (
             <p className="rounded-lg border border-dashed border-cyber-border p-4 text-sm text-slate-400">
               {ar
-                ? "قاعدة SQLite المعزولة جاهزة وفارغة. أنشئ جداول عبر محرّر SQL."
-                : "Isolated SQLite database is ready and empty. Create tables from the SQL Editor."}
+                ? "مخطط PostgreSQL المعزول جاهز وفارغ. أنشئ جداول عبر محرّر SQL."
+                : "Isolated PostgreSQL schema is ready and empty. Create tables from the SQL Editor."}
             </p>
           ) : (
             <ul className="space-y-2">
@@ -282,8 +282,8 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
         </div>
         <p className="mt-1 text-sm text-slate-400">
           {ar
-            ? "موارد الخادم الحية وحدود عزل قاعدة بيانات المشروع."
-            : "Live host compute resources and per-project SQLite worker sandbox limits."}
+            ? "موارد الخادم الحية وحدود محرّك PostgreSQL للمشروع."
+            : "Live host compute resources and per-project PostgreSQL engine limits."}
         </p>
       </header>
 
@@ -303,8 +303,8 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
           },
           {
             icon: ShieldCheck,
-            label: ar ? "البيئة المعزولة" : "SQLite Worker Limits",
-            value: "64 MB Heap",
+            label: ar ? "محرّك البيانات المعزول" : "PostgreSQL Engine",
+            value: "PostgreSQL",
             sub: ar ? "مهلة 6 ثوانٍ · 100 صف كحد أقصى · 20 أمراً" : "6s timeout · 100 rows max · 20 stmts/batch",
           },
         ].map(({ icon: Icon, label, value, sub }) => (
@@ -659,7 +659,7 @@ export function ProjectSettingsView({
         </div>
         <div>
           <p className="text-xs text-slate-400">{ar ? "المحرك" : "Engine"}</p>
-          <p className="mt-1 font-mono text-xs uppercase text-emerald-300">{project.dbType} · isolated-sqlite</p>
+          <p className="mt-1 font-mono text-xs uppercase text-emerald-300">{project.dbType} · isolated-schema</p>
         </div>
         <div>
           <p className="text-xs text-slate-400">{ar ? "الحالة" : "Status"}</p>

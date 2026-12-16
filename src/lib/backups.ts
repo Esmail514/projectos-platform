@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
-import { mkdir, readFile, writeFile, rm, chmod } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { gzipSync, gunzipSync } from "node:zlib";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+import { cacheDeletePrefix, cacheKey } from "./cache";
 import { seal, unseal, digest } from "./vault";
-import { databasePath, sqliteTool } from "./project-files";
+import {
+  adoptProjectSchema,
+  dropProjectDatabase,
+  ensureProjectDatabase,
+  projectSchemaNames,
+} from "./project-database";
 import { createProjectApiKeyMaterial } from "./auth";
 
 const directory = () => resolve(process.env.PROJECTOS_BACKUP_DIR || ".project-backups");
@@ -16,45 +23,144 @@ const include = {
   resources: { where: { kind: { in: ["file", "incident", "draft", "feedback", "native", "function"] } } },
   appUsers: true,
 } satisfies Prisma.ProjectInclude;
-type Snapshot = { version: 1; project: Prisma.ProjectGetPayload<{ include: typeof include }>; native: string };
+type Snapshot = { version: 2; project: Prisma.ProjectGetPayload<{ include: typeof include }>; native: string };
+
+function toolConnection() {
+  const url = process.env.PROJECTOS_DATA_DATABASE_URL || process.env.DATABASE_URL;
+  if (!url || /^(file|sqlite):/i.test(url)) throw Error("PostgreSQL is not configured for project backups.");
+  const parsed = new URL(url);
+  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  parsed.password = "";
+  parsed.searchParams.delete("schema");
+  return {
+    url: parsed.toString(),
+    env: { ...process.env, ...(password ? { PGPASSWORD: password } : {}) },
+  };
+}
+
+function runTool(command: string, args: string[], input?: string) {
+  return new Promise<{ stdout: string; stderr: string }>((resolveResult, reject) => {
+    const child = spawn(command, args, {
+      env: toolConnection().env,
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 60000,
+      windowsHide: true,
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let bytes = 0;
+    let exceeded = false;
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      reject(
+        error.code === "ENOENT"
+          ? Error(`${command} is required for PostgreSQL backups. Install the PostgreSQL client tools.`)
+          : error,
+      );
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > 128 * 1024 * 1024) {
+        exceeded = true;
+        child.kill();
+      } else stdout.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.reduce((sum, part) => sum + part.length, 0) < 64 * 1024) stderr.push(chunk);
+    });
+    child.on("close", (code) => {
+      if (exceeded) return reject(Error("Backup exceeds the 128 MB limit."));
+      if (code !== 0)
+        return reject(Error(Buffer.concat(stderr).toString("utf8").trim() || `${command} failed.`));
+      resolveResult({ stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input ?? "");
+  });
+}
+
+async function dumpProject(projectId: string) {
+  await ensureProjectDatabase(projectId);
+  const { schema } = projectSchemaNames(projectId);
+  const { url } = toolConnection();
+  const { stdout } = await runTool(
+    process.env.PROJECTOS_PG_DUMP || "pg_dump",
+    [
+      "--schema=" + schema,
+      "--no-owner",
+      "--no-privileges",
+      "--no-acl",
+      "--format=plain",
+      "--encoding=UTF8",
+      url,
+    ],
+  );
+  if (!stdout.includes("PostgreSQL database dump")) throw Error("pg_dump returned an invalid archive.");
+  return stdout;
+}
+
+async function restoreProject(projectId: string, sourceSchema: string, dump: string) {
+  const { schema } = projectSchemaNames(projectId);
+  const { url } = toolConnection();
+  const transformed = dump
+    .replaceAll(sourceSchema, schema)
+    .replace(/^CREATE SCHEMA .*;\s*$/gm, "")
+    .replace(/^ALTER SCHEMA .*;\s*$/gm, "")
+    .replace(/^COMMENT ON SCHEMA .*;\s*$/gm, "")
+    .replace(/^SET SESSION AUTHORIZATION .*;\s*$/gm, "")
+    .replace(/^SET ROLE .*;\s*$/gm, "")
+    .replace(/^RESET ROLE;\s*$/gm, "")
+    .replace(/^\\(?:un)?restrict .*\s*$/gm, "")
+    .replace(/^(BEGIN|COMMIT|ROLLBACK);\s*$/gm, "");
+  const script = [
+    `DROP TABLE IF EXISTS ${quote(schema)}.${quote("__projectos_images")};`,
+    `SET search_path TO ${quote(schema)}, pg_catalog;`,
+    transformed,
+  ].join("\n");
+  await runTool(
+    process.env.PROJECTOS_PSQL || "psql",
+    ["--no-psqlrc", "--single-transaction", "--set", "ON_ERROR_STOP=1", "--dbname", url],
+    script,
+  );
+  await adoptProjectSchema(projectId);
+}
+
+function quote(value: string) {
+  return '"' + value.replaceAll('"', '""') + '"';
+}
+
 export async function backup(projectId: string, actorId: string, id: string = randomUUID()) {
   await mkdir(directory(), { recursive: true, mode: 0o700 });
-  const tmp = join(directory(), randomUUID() + ".tmp"),
-    file = join(directory(), id + ".enc");
+  const file = join(directory(), id + ".enc");
+  const project = await prisma.$transaction(
+    (tx) => tx.project.findUniqueOrThrow({ where: { id: projectId }, include }),
+    { timeout: 45000 },
+  );
+  const native = await dumpProject(projectId);
+  const snapshot: Snapshot = { version: 2, project, native };
+  const body = seal(gzipSync(JSON.stringify(snapshot)).toString("base64"), projectId + ":" + id);
+  await writeFile(file, body, { mode: 0o600, flag: "wx" });
   try {
-    const project = await prisma.$transaction(
-      async (tx) => {
-        const data = await tx.project.findUniqueOrThrow({ where: { id: projectId }, include });
-        await sqliteTool(projectId, { action: "backup", path: tmp });
-        return data;
-      },
-      { timeout: 45000 },
-    );
-    const snapshot: Snapshot = { version: 1, project, native: await readFile(tmp, "base64") };
-    const body = seal(gzipSync(JSON.stringify(snapshot)).toString("base64"), projectId + ":" + id);
-    await writeFile(file, body, { mode: 0o600, flag: "wx" });
-    try {
-      const [record] = await prisma.$transaction([
-        prisma.backup.create({ data: { id, projectId, digest: digest(body), bytes: Buffer.byteLength(body) } }),
-        prisma.auditLog.create({ data: { projectId, actorId, action: "BACKUP_CREATE", target: id } }),
-      ]);
-      return record;
-    } catch (e) {
-      await rm(file, { force: true });
-      throw e;
-    }
-  } finally {
-    await rm(tmp, { force: true });
+    const [record] = await prisma.$transaction([
+      prisma.backup.create({ data: { id, projectId, digest: digest(body), bytes: Buffer.byteLength(body) } }),
+      prisma.auditLog.create({ data: { projectId, actorId, action: "BACKUP_CREATE", target: id } }),
+    ]);
+    return record;
+  } catch (e) {
+    await rm(file, { force: true });
+    throw e;
   }
 }
+
 export async function readBackup(projectId: string, id: string) {
   const meta = await prisma.backup.findUniqueOrThrow({ where: { id, projectId } });
   const body = await readFile(join(directory(), meta.id + ".enc"), "utf8");
   if (digest(body) !== meta.digest) throw Error("Checksum mismatch");
   const data: Snapshot = JSON.parse(gunzipSync(Buffer.from(unseal(body, projectId + ":" + id), "base64")).toString());
-  if (data.version !== 1 || data.project.id !== projectId) throw Error("Invalid archive");
+  if (data.version !== 2 || data.project.id !== projectId)
+    throw Error("This backup uses the retired SQLite format and cannot be restored after the PostgreSQL migration.");
   return data;
 }
+
 export async function restore(
   projectId: string,
   id: string,
@@ -63,14 +169,12 @@ export async function restore(
   environment = "development",
 ) {
   const { project, native } = await readBackup(projectId, id);
-  const newId = randomUUID(),
-    file = await databasePath(newId);
+  const newId = randomUUID();
   const pub = createProjectApiKeyMaterial("publishable"),
     priv = createProjectApiKeyMaterial("secret");
-  await writeFile(file, Buffer.from(native, "base64"), { flag: "wx", mode: 0o600 });
+  await ensureProjectDatabase(newId);
   try {
-    await chmod(file, 0o600);
-    if (!(await sqliteTool(newId, { action: "check" }))) throw Error("Integrity check failed");
+    await restoreProject(newId, projectSchemaNames(projectId).schema, native);
     const created = await prisma.$transaction(
       async (tx) => {
         const copy = await tx.project.create({
@@ -80,7 +184,7 @@ export async function restore(
             name: project.name.slice(0, 140) + " · " + environment,
             description: project.description,
             environment,
-            dbType: project.dbType,
+            dbType: "postgresql",
             memberships: { create: { userId: actorId, role: "OWNER" } },
             apiKeys: {
               create: [pub, priv].map(({ keyHash, keyPrefix, keyPreview, publicKey }) => ({
@@ -154,12 +258,14 @@ export async function restore(
       },
       { timeout: 60000 },
     );
+    await cacheDeletePrefix(cacheKey("projects", actorId) + ":");
     return { project: created, issuedKeys: { publishable: pub.rawKey, secret: priv.rawKey } };
   } catch (e) {
-    await rm(file, { force: true });
+    await dropProjectDatabase(newId).catch(() => {});
     throw e;
   }
 }
+
 export async function removeBackup(projectId: string, id: string) {
   const meta = await prisma.backup.findUniqueOrThrow({ where: { projectId, id } });
   await rm(join(directory(), meta.id + ".enc"), { force: true });

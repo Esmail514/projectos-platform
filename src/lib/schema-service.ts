@@ -1,16 +1,16 @@
 import { prisma } from "./db";
 import { validateRow, checkLinks } from "./auto-api-engine";
 import { check, field, identifier, putResource, resources } from "./service";
-import { sqliteTool } from "./project-files";
+import { projectStore } from "./project-database";
 
 type Input = Record<string, unknown>;
 export async function publishNative(projectId: string, input: Input) {
   const table = identifier(input.name);
-  const description = await sqliteTool<{ columns: string[]; pk: string[] }>(projectId, {
+  const description = await projectStore<{ columns: string[]; pk: string[] }>(projectId, {
     action: "inspect",
     table,
   }).catch(() => null);
-  check(description, "Select an existing SQLite table");
+  check(description, "Select an existing PostgreSQL table");
   if (input.action === "inspect") return description;
   const columns = input.columns,
     methods = input.methods;

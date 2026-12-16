@@ -1,5 +1,6 @@
 import os from "os";
 import { prisma } from "./db";
+import { cacheKey, cacheRemember } from "./cache";
 import { SystemVitals, TelemetryStats } from "../types";
 
 function getCpuTimes(cpus: ReturnType<typeof os.cpus>) {
@@ -47,7 +48,7 @@ export function getSystemVitals(): SystemVitals {
 
 const telemetryWindowSeconds = 5 * 60;
 const telemetryCacheDurationMs = 3_000;
-let telemetryCache: { until: number; stats: Promise<TelemetryStats> } | undefined;
+const trendCacheDurationMs = 10_000;
 
 async function queryTelemetryStats(
   now: number,
@@ -89,29 +90,31 @@ async function queryTelemetryStats(
 }
 
 export function getTelemetryStats(projectId?: string, seconds = telemetryWindowSeconds): Promise<TelemetryStats> {
-  const now = Date.now();
-  if (projectId) return queryTelemetryStats(now, projectId, seconds);
-  if (telemetryCache && telemetryCache.until > now) return telemetryCache.stats;
-
-  const stats = queryTelemetryStats(now).catch((error: unknown) => {
-    if (telemetryCache?.stats === stats) telemetryCache = undefined;
-    throw error;
-  });
-  telemetryCache = { until: now + telemetryCacheDurationMs, stats };
-  return stats;
+  return cacheRemember(
+    cacheKey("telemetry", "stats", projectId ?? "platform", seconds),
+    telemetryCacheDurationMs,
+    () => queryTelemetryStats(Date.now(), projectId, seconds),
+  );
 }
 
 export const windows = { "5m": 300, "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 };
-export async function trend(projectId: string, period: keyof typeof windows) {
+export function trend(projectId: string, period: keyof typeof windows) {
+  return cacheRemember(cacheKey("telemetry", "trend", projectId, period), trendCacheDurationMs, () =>
+    queryTrend(projectId, period),
+  );
+}
+
+async function queryTrend(projectId: string, period: keyof typeof windows) {
   const seconds = windows[period],
     end = Date.now(),
     start = end - seconds * 1000;
   const width = (seconds * 1000) / 20;
-  const rows = await prisma.$queryRaw<{ bucket: bigint; requests: bigint; errors: bigint }[]>`
- SELECT CAST((CAST(createdAt AS INTEGER)-${start})/${width} AS INTEGER) AS bucket,
- COUNT(*) AS requests,SUM(CASE WHEN statusCode>=400 THEN 1 ELSE 0 END) AS errors
- FROM TelemetryEvent WHERE createdAt>=${new Date(start)} AND createdAt<${new Date(end)} AND path LIKE ${"/api/v1/projects/" + projectId + "/%"}
- GROUP BY bucket`;
+  const rows = await prisma.$queryRaw<{ bucket: number; requests: number; errors: number }[]>`
+ SELECT FLOOR((EXTRACT(EPOCH FROM "createdAt") * 1000 - ${start}) / ${width})::int AS bucket,
+ COUNT(*)::int AS requests,
+ SUM(CASE WHEN "statusCode">=400 THEN 1 ELSE 0 END)::int AS errors
+ FROM "TelemetryEvent" WHERE "createdAt">=${new Date(start)} AND "createdAt"<${new Date(end)} AND "path" LIKE ${"/api/v1/projects/" + projectId + "/%"}
+ GROUP BY bucket ORDER BY bucket`;
   return Array.from({ length: 20 }, (_, i) => {
     const row = rows.find((r) => Number(r.bucket) === i);
     return { at: start + width * i, requests: Number(row?.requests ?? 0), errors: Number(row?.errors ?? 0) };

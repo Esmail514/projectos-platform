@@ -2,6 +2,7 @@ import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { getBearerToken } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { cacheDelete, cacheKey } from "@/lib/cache";
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,9 +11,9 @@ export async function POST(req: NextRequest) {
     );
 
     if (tokens.length) {
-      await prisma.session.deleteMany({
-        where: { token: { in: tokens.map(digest) } },
-      });
+      const hashes = tokens.map(digest);
+      await prisma.session.deleteMany({ where: { token: { in: hashes } } });
+      await cacheDelete(...hashes.map((hash) => cacheKey("auth", "session", hash)));
     }
 
     const response = NextResponse.json({ success: true });

@@ -8,6 +8,32 @@ archive=${3:?Archive required}
 base="$HOME/.local/share/projectos/$environment"
 shared="$base/shared"
 [[ -f "$shared/.env" ]] || { echo 'Provision shared/.env before deploying' >&2; exit 1; }
+database_url=$(python3 - "$shared/.env" <<'PY'
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+url = ""
+for raw in Path(sys.argv[1]).read_text().splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key.strip() != "DATABASE_URL":
+        continue
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    url = value
+    break
+if not url.startswith(("postgresql://", "postgres://")):
+    sys.exit(1)
+parts = urlsplit(url)
+query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "schema"]
+print(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
+PY
+) || { echo 'DATABASE_URL must be a PostgreSQL URL in shared/.env' >&2; exit 1; }
+command -v pg_dump >/dev/null || { echo 'pg_dump is required for PostgreSQL releases' >&2; exit 1; }
+command -v pg_restore >/dev/null || { echo 'pg_restore is required for PostgreSQL releases' >&2; exit 1; }
 mkdir -p "$base/releases" "$shared/snapshots" "$HOME/.config/systemd/user"
 exec 9>"$base/deploy.lock"
 flock -w 600 9
@@ -66,15 +92,17 @@ rollback() {
   trap - ERR
   systemctl --user stop "$worker.service" "$app.service" 2>/dev/null || true
   if [[ "$snapshot_ready" == true ]]; then
+  pg_restore --clean --if-exists --no-owner --no-acl --single-transaction --exit-on-error --dbname "$database_url" "$snapshot/database.dump" || echo 'Database restore failed; inspect the dump manually.' >&2
+  if [[ -f "$next/scripts/adopt-project-schemas.ts" ]]; then
+    "$node_bin" --env-file="$shared/.env" --import tsx "$next/scripts/adopt-project-schemas.ts" || echo 'Project schema ownership adoption failed; run scripts/adopt-project-schemas.ts manually.' >&2
+  fi
   python3 - "$shared" "$snapshot" <<'PY'
 import sys,shutil,pathlib
 shared,snapshot=map(pathlib.Path,sys.argv[1:])
-for name in ['catalog.db','project-data','backups','.env']:
+for name in ['backups','.env']:
  p=shared/name
  if p.is_dir():shutil.rmtree(p)
  elif p.exists():p.unlink()
- for suffix in ['-wal','-shm']:
-  if name=='catalog.db':(shared/(name+suffix)).unlink(missing_ok=True)
  saved=snapshot/name
  if saved.is_dir():shutil.copytree(saved,p)
  elif saved.exists():shutil.copy2(saved,p)
@@ -95,16 +123,15 @@ systemctl --user stop "$worker.service" "$app.service" 2>/dev/null || true
 snapshot="$shared/snapshots/$release-$(date +%Y%m%d%H%M%S)-$$"
 mkdir "$snapshot"
 python3 - "$shared" "$snapshot" <<'PY'
-import sys,sqlite3,pathlib,shutil
+import sys,pathlib,shutil
 shared,snapshot=map(pathlib.Path,sys.argv[1:])
-for name in ['catalog.db','project-data','backups','.env']:
+for name in ['backups','.env']:
  p=shared/name
  if not p.exists(): continue
- if name=='catalog.db':
-  with sqlite3.connect(p) as src,sqlite3.connect(snapshot/name) as dst: src.backup(dst)
- elif p.is_dir(): shutil.copytree(p,snapshot/name)
+ if p.is_dir(): shutil.copytree(p,snapshot/name)
  else: shutil.copy2(p,snapshot/name)
 PY
+pg_dump --format=custom --no-owner --no-acl --file="$snapshot/database.dump" "$database_url"
 snapshot_ready=true
 npm run upgrade
 if rg_admin=$(python3 - "$shared/.env" <<'PYENV'

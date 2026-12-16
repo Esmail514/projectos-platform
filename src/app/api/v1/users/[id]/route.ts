@@ -1,6 +1,7 @@
 import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { invalidateUserCache } from "@/lib/cache";
 import {
   canManageUser,
   generateApiKey,
@@ -54,7 +55,7 @@ export async function PATCH(req: NextRequest, { params }: Context) {
 
     const passwordHash = password === undefined ? undefined : await hashPassword(password);
     const apiKey = resetApiKey ? generateApiKey() : undefined;
-    return await prisma.$transaction(async (transaction) => {
+    const response = await prisma.$transaction(async (transaction) => {
       const current = await transaction.user.findUnique({ where: { id } });
       if (!current) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
       if (current.role !== target.role || current.permissions !== target.permissions) {
@@ -106,6 +107,8 @@ export async function PATCH(req: NextRequest, { params }: Context) {
         },
       });
     });
+    await invalidateUserCache(id);
+    return response;
   } catch (error) {
     if (error instanceof SyntaxError) {
       return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
@@ -124,7 +127,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
       return NextResponse.json({ success: false, error: "You cannot delete your own account" }, { status: 400 });
     }
 
-    return await prisma.$transaction(async (transaction) => {
+    const response = await prisma.$transaction(async (transaction) => {
       const target = await transaction.user.findUnique({ where: { id } });
       if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
       if (!canManageUser(auth.user, target)) {
@@ -150,6 +153,8 @@ export async function DELETE(req: NextRequest, { params }: Context) {
       });
       return NextResponse.json({ success: true, id });
     });
+    await invalidateUserCache(id);
+    return response;
   } catch {
     return NextResponse.json({ success: false, error: "Could not delete the user" }, { status: 500 });
   }

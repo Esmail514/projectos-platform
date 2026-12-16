@@ -1,10 +1,9 @@
-import { sqliteTool } from "@/lib/project-files";
 import { audit } from "@/lib/service";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { ProjectDatabaseError, runProjectDatabase } from "@/lib/project-database";
+import { ProjectDatabaseError, projectStore, runProjectDatabase } from "@/lib/project-database";
 import { trackProjectResponse } from "@/lib/project-api-telemetry";
 
 type Context = { params: Promise<{ projectId: string }> };
@@ -53,7 +52,7 @@ export async function GET(req: NextRequest, context: Context) {
       limit = Number(req.nextUrl.searchParams.get("limit") ?? 100);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       return NextResponse.json({ error: "Invalid page" }, { status: 400 });
-    const result = await sqliteTool<{ images: unknown[]; total: number; bytes: number }>(projectId, {
+    const result = await projectStore<{ images: unknown[]; total: number; bytes: number }>(projectId, {
       action: "images",
       limit,
       offset,
@@ -108,7 +107,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
   if (auth.error) return auth.error;
   if (auth.user.allowedTables) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const id = req.nextUrl.searchParams.get("id");
-  if (!id || !(await sqliteTool(projectId, { action: "delete-image", id })))
+  if (!id || !(await projectStore<number>(projectId, { action: "delete-image", id })))
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   await audit(projectId, auth.user.id, "IMAGE_DELETE", id);
   return NextResponse.json({ success: true });

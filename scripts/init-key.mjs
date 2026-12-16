@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-const path = resolve(process.env.PROJECTOS_DATABASE_DIR || ".project-data", ".master");
+const path = resolve(process.env.PROJECTOS_DATA_DIR || process.env.PROJECTOS_DATABASE_DIR || ".project-data", ".master");
 if (process.env.PROJECTOS_MASTER_KEY) {
   if (!/^[a-f0-9]{64}$/i.test(process.env.PROJECTOS_MASTER_KEY)) throw Error("Invalid configured master key");
   console.log("Using existing master key");

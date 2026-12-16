@@ -12,7 +12,7 @@ function key() {
     return Buffer.from(configured, "hex");
   }
   if (process.env.NODE_ENV === "production") throw new Error("PROJECTOS_MASTER_KEY required");
-  const dir = resolve(process.env.PROJECTOS_DATABASE_DIR || ".project-data");
+  const dir = resolve(process.env.PROJECTOS_DATA_DIR || process.env.PROJECTOS_DATABASE_DIR || ".project-data");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = resolve(dir, ".master");
   try {

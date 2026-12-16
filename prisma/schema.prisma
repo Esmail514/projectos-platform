@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -43,7 +43,7 @@ model Project {
   name        String
   slug        String   @unique
   description String?
-  dbType      String   @default("postgresql") // postgresql, sqlite, mysql
+  dbType      String   @default("postgresql") // isolated PostgreSQL schema per project
   status      String   @default("active") // active, paused, archived
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

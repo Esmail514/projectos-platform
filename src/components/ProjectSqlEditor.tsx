@@ -2,24 +2,21 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import type { Language } from "@/lib/i18n";
-import type { Project, TableSchema } from "@/types";
+import type { Project } from "@/types";
 
 const example =
   "CREATE TABLE products (\n  name TEXT NOT NULL,\n  price DECIMAL NOT NULL,\n  active BOOLEAN,\n  attributes JSON\n);";
 type StatementResult =
-  { changes: number } | { columns: string[]; rows: (string | number | null)[][]; truncated: boolean };
+  | { changes: number }
+  | { columns: string[]; rows: unknown[][]; truncated: boolean };
 
 const labels = {
   ar: {
     title: "محرّر SQL",
-    description: "أنشئ جداول المشروع أو اقرأ سجلاتها بأمر واحد في كل مرة.",
-    syntax:
-      "يدعم CREATE TABLE أنواع TEXT وINTEGER وDECIMAL وBOOLEAN وTIMESTAMP وJSON وخيار NOT NULL. يضيف النظام المعرّف والتواريخ تلقائيًا. للقراءة استخدم SELECT * FROM products LIMIT 50.",
+    description: "نفّذ استعلامات SQL على مخطط PostgreSQL المستقل لهذا المشروع.",
     query: "أمر SQL",
     run: "تنفيذ الأمر",
     running: "جارٍ التنفيذ…",
-    success: "تم إنشاء الجدول",
-    open: "فتح الجدول",
     results: "نتائج الاستعلام",
     empty: "لا توجد سجلات في هذه الصفحة.",
     pages: "صفحات SQL",
@@ -29,13 +26,12 @@ const labels = {
     remove: "حذف الصفحة",
     confirm: "هل تريد حذف صفحة SQL هذه؟",
     saved: "تم حفظ الصفحة.",
-    native: "قاعدة SQLite للمشروع",
-    catalog: "الجداول الافتراضية",
+    permission: "يتطلب تنفيذ SQL على PostgreSQL صلاحيات تنفيذ SQL وإدارة المخطط والكتابة والحذف.",
     nativeHelp:
-      "نفّذ الاستعلامات والتعديلات والمعاملات على قاعدة SQLite المستقلة لهذا المشروع. الحد المعروض 100 صف لكل نتيجة، وما يصل إلى 20 أمرًا في التشغيل الواحد.",
+      "نفّذ الاستعلامات والتعديلات على مخطط PostgreSQL المستقل لهذا المشروع. يُنفّذ كل تشغيل كوحدة واحدة، والحد المعروض 100 صف لكل نتيجة، وما يصل إلى 20 أمرًا في التشغيل الواحد.",
     changed: "الصفوف المتأثرة",
     truncated: "تُعرض أول 100 نتيجة.",
-    failedNative: "رفض محرك SQLite الأمر.",
+    failedNative: "رفض محرك PostgreSQL الأمر.",
     unsaved: "تغييرات غير محفوظة",
     loadPages: "جارٍ تحميل الصفحات…",
     pageError: "تعذّر تعديل الصفحات. أعد تحميل القسم وحاول مجددًا.",
@@ -45,20 +41,16 @@ const labels = {
       duplicate: "اسم الجدول موجود بالفعل.",
       forbidden: "لا تملك صلاحية التنفيذ.",
       missing: "الجدول غير موجود في هذا المشروع.",
-      unsupported: "يدعم المحرّر CREATE TABLE وSELECT * FROM فقط.",
+      unsupported: "قاعدة PostgreSQL للمشروع غير متاحة.",
       failed: "تعذّر تنفيذ الأمر. حاول مرة أخرى.",
     },
   },
   en: {
     title: "SQL editor",
-    description: "Create project tables or read their records, one statement at a time.",
-    syntax:
-      "CREATE TABLE supports TEXT, INTEGER, DECIMAL, BOOLEAN, TIMESTAMP, JSON and NOT NULL. IDs and timestamps are automatic. To read records, use SELECT * FROM products LIMIT 50.",
+    description: "Run SQL queries against this project's independent PostgreSQL schema.",
     query: "SQL statement",
     run: "Run statement",
     running: "Running…",
-    success: "Table created",
-    open: "Open table",
     results: "Query results",
     empty: "There are no records on this page.",
     pages: "SQL pages",
@@ -68,13 +60,12 @@ const labels = {
     remove: "Delete page",
     confirm: "Delete this SQL page?",
     saved: "Page saved.",
-    native: "Project SQLite database",
-    catalog: "Virtual tables",
+    permission: "PostgreSQL execution requires SQL, schema, write and delete permissions.",
     nativeHelp:
-      "Run queries, mutations, and transactions against this project's independent SQLite database. Displays up to 100 rows per result and accepts up to 20 statements per run.",
+      "Run queries and mutations against this project's independent PostgreSQL schema. Each run is committed atomically. Displays up to 100 rows per result and accepts up to 20 statements per run.",
     changed: "Affected rows",
     truncated: "Showing the first 100 results.",
-    failedNative: "SQLite could not complete the command.",
+    failedNative: "PostgreSQL could not complete the command.",
     unsaved: "Unsaved changes",
     loadPages: "Loading pages…",
     pageError: "Could not update pages. Reload the section and try again.",
@@ -84,25 +75,35 @@ const labels = {
       duplicate: "A table with that name already exists.",
       forbidden: "You do not have permission to run this statement.",
       missing: "The table is missing from this project.",
-      unsupported: "The editor supports CREATE TABLE and SELECT * FROM.",
+      unsupported: "The project PostgreSQL database is unavailable.",
       failed: "Could not run the statement. Try again.",
     },
   },
 };
 
+function displayValue(value: unknown) {
+  if (value === null) return "NULL";
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
 export function ProjectSqlEditor({
   lang,
   project,
-  onTableCreated,
   canRunNative,
 }: {
   lang: Language;
   project: Project;
-  onTableCreated: (table: TableSchema) => void;
   canRunNative: boolean;
 }) {
   const copy = labels[lang];
-  const [pages, setPages] = useState<{ slot: number; query: string; engine?: "native" | "catalog" }[]>([]);
+  const [pages, setPages] = useState<{ slot: number; query: string }[]>([]);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [slot, setSlot] = useState(1);
   const [loadingPages, setLoadingPages] = useState(true);
@@ -111,10 +112,7 @@ export function ProjectSqlEditor({
   const [reload, setReload] = useState(0);
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
-  const [created, setCreated] = useState<string | null>(null);
-  const [rows, setRows] = useState<unknown[] | null>(null);
   const [error, setError] = useState<keyof typeof copy.errors | null>(null);
-  const [engine, setEngine] = useState<"native" | "catalog">(() => (canRunNative ? "native" : "catalog"));
   const [statements, setStatements] = useState<StatementResult[] | null>(null);
   const [nativeError, setNativeError] = useState<string | null>(null);
   const pagesUrl = `/api/v1/projects/${encodeURIComponent(project.id)}/sql-pages`;
@@ -127,10 +125,11 @@ export function ProjectSqlEditor({
     fetch(pagesUrl, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("SQL pages request failed");
-        const { pages: storedPages } = (await response.json()) as { pages: typeof pages };
+        const { pages: storedPages } = (await response.json()) as {
+          pages: { slot: number; query: string }[];
+        };
         if (controller.signal.aborted) return;
         setPages(storedPages);
-        if (storedPages.length) setEngine(canRunNative && storedPages[0].engine === "native" ? "native" : "catalog");
         setSlot((selected) =>
           storedPages.some((item) => item.slot === selected) ? selected : (storedPages[0]?.slot ?? 1),
         );
@@ -142,15 +141,11 @@ export function ProjectSqlEditor({
         if (!controller.signal.aborted) setLoadingPages(false);
       });
     return () => controller.abort();
-  }, [pagesUrl, reload, canRunNative]);
+  }, [pagesUrl, reload]);
 
   function selectPage(next: number) {
     setSlot(next);
-    if (next !== slot)
-      setEngine(canRunNative && pages.find((p) => p.slot === next)?.engine === "native" ? "native" : "catalog");
     setSaved(false);
-    setCreated(null);
-    setRows(null);
     setError(null);
     setStatements(null);
     setNativeError(null);
@@ -166,7 +161,7 @@ export function ProjectSqlEditor({
           )
         : slot;
     if (target === undefined) return;
-    const nextPage = { slot: target, engine, query: action === "add" ? "" : query };
+    const nextPage = { slot: target, query: action === "add" ? "" : query };
     const removing = action === "delete";
     setChangingPage(true);
     setSaved(false);
@@ -175,7 +170,7 @@ export function ProjectSqlEditor({
       const response = await fetch(removing ? `${pagesUrl}?slot=${target}` : pagesUrl, {
         method: removing ? "DELETE" : action === "save" && page ? "PUT" : "POST",
         headers: removing ? undefined : { "Content-Type": "application/json" },
-        body: removing ? undefined : JSON.stringify(nextPage),
+        body: removing ? undefined : JSON.stringify({ ...nextPage, engine: "native" }),
       });
       if (!response.ok) throw new Error("SQL page update failed");
       const remaining = pages.filter((item) => item.slot !== target);
@@ -192,24 +187,26 @@ export function ProjectSqlEditor({
 
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pageBusy || !query.trim()) return;
+    if (pageBusy || !canRunNative || !query.trim()) return;
     setPending(true);
     setError(null);
-    setCreated(null);
-    setRows(null);
     setStatements(null);
     setNativeError(null);
     try {
-      const native = engine === "native" && canRunNative;
-      const route = native ? "native-sql" : "sql";
-      const response = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/${route}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql: query }),
-      });
-      const result = await response.json();
+      const response = await fetch(
+        `/api/v1/projects/${encodeURIComponent(project.id)}/native-sql`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sql: query }),
+        },
+      );
+      const result = (await response.json().catch(() => null)) as {
+        error?: unknown;
+        results?: unknown;
+      } | null;
       if (!response.ok) {
-        if (native && typeof result.error === "string") {
+        if (result && typeof result.error === "string") {
           setNativeError(result.error);
           return;
         }
@@ -223,13 +220,10 @@ export function ProjectSqlEditor({
         setError(errors[response.status] ?? "failed");
         return;
       }
-      if (native) {
-        setStatements(result.results);
-      } else if (Array.isArray(result.data)) {
-        setRows(result.data);
+      if (Array.isArray(result?.results)) {
+        setStatements(result.results as StatementResult[]);
       } else {
-        onTableCreated(result.table);
-        setCreated(result.table.name);
+        setError("failed");
       }
     } catch {
       setError("failed");
@@ -245,26 +239,15 @@ export function ProjectSqlEditor({
           <bdi>{project.name}</bdi>
         </p>
         <h1 className="text-2xl font-bold text-white">{copy.title}</h1>
-        {!canRunNative && <p className="mt-2 text-sm text-slate-300">{copy.description}</p>}
+        <p className="mt-2 text-sm text-slate-300">{copy.description}</p>
       </header>
-      {canRunNative && (
-        <div className="flex flex-wrap gap-2">
-          {(["native", "catalog"] as const).map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                setEngine(type);
-                selectPage(slot);
-              }}
-              disabled={pageBusy}
-              aria-pressed={engine === type}
-              className={`min-h-11 rounded-lg border px-3 text-sm ${engine === type ? "border-violet-400/55 bg-violet-400/15 text-violet-100" : "border-cyber-border text-slate-200"}`}
-            >
-              {copy[type]}
-            </button>
-          ))}
-        </div>
+      {!canRunNative && (
+        <p
+          role="alert"
+          className="rounded-lg border border-amber-400/35 bg-amber-400/10 p-3 text-sm text-amber-100"
+        >
+          {copy.permission}
+        </p>
       )}
       <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -347,7 +330,7 @@ export function ProjectSqlEditor({
           className="block w-full resize-y rounded-lg border border-cyber-border bg-cyber-darker p-4 text-left font-mono text-sm leading-6 text-sky-100"
         />
         <p id="project-sql-help" className="text-sm text-slate-300">
-          {engine === "native" && canRunNative ? copy.nativeHelp : copy.syntax}
+          {copy.nativeHelp}
         </p>
         {error && (
           <p role="alert" className="text-sm text-rose-200">
@@ -359,18 +342,10 @@ export function ProjectSqlEditor({
             {copy.failedNative} <bdi dir="ltr">{nativeError}</bdi>
           </p>
         )}
-        {created && (
-          <p role="status" className="text-sm text-emerald-200">
-            {copy.success} <bdi>{created}</bdi> ·{" "}
-            <a href="#tables" className="underline">
-              {copy.open}
-            </a>
-          </p>
-        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            disabled={pageBusy || !query.trim()}
+            disabled={pageBusy || !canRunNative || !query.trim()}
             className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
           >
             {pending ? copy.running : copy.run}
@@ -439,7 +414,7 @@ export function ProjectSqlEditor({
                           <tr key={row}>
                             {cells.map((value, cell) => (
                               <td key={cell} className="max-w-xs break-all px-3 py-2 text-slate-200">
-                                {value === null ? "NULL" : value}
+                                {displayValue(value)}
                               </td>
                             ))}
                           </tr>
@@ -453,24 +428,6 @@ export function ProjectSqlEditor({
               )}
             </div>
           ))}
-        </section>
-      )}
-      {rows && (
-        <section className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card p-4" aria-live="polite">
-          <h2 className="font-semibold text-white">
-            {copy.results} · {rows.length}
-          </h2>
-          {rows.length ? (
-            <pre
-              dir="ltr"
-              tabIndex={0}
-              className="max-h-96 overflow-auto rounded-lg bg-cyber-darker p-4 text-left text-sm"
-            >
-              {JSON.stringify(rows, null, 2)}
-            </pre>
-          ) : (
-            <p className="text-sm text-slate-300">{copy.empty}</p>
-          )}
         </section>
       )}
     </section>

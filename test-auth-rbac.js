@@ -118,11 +118,13 @@ async function run() {
     assert.equal(page.total, before.total + 1);
     await request("Oversized page rejected", `${records}?limit=101`, 400, access);
     await request("Negative offset rejected", `${records}?offset=-1`, 400, access);
-    const sql = await request("Unsupported SQL reports isolated database requirement", `${projectPath}/sql`, 503, {
+    const sql = await request("SQL editor executes against isolated PostgreSQL", `${projectPath}/sql`, 200, {
       token,
-      body: { query: "SELECT 1" },
+      body: { query: "SELECT 1 AS answer, true AS flag, '{\"ok\":true}'::json AS payload" },
     });
-    assert.equal(sql.code, "SQL_UNAVAILABLE");
+    assert.equal(sql.success, true);
+    assert.deepEqual(sql.results[0].columns, ["answer", "flag", "payload"]);
+    assert.deepEqual(sql.results[0].rows, [[1, true, '{"ok":true}']]);
     await request("Owner limits viewer to one table", "/workspaces/" + fixture.id + "/team", 200, {
       token,
       body: { action: "role", id: viewer.id, role: "VIEWER", allowedTables: ["products"] },

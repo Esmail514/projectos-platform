@@ -130,7 +130,7 @@ export function ProjectOverview({ lang, project }: Props) {
     },
     {
       label: ar ? "محرك البيانات" : "DATABASE",
-      value: "SQLite",
+      value: "PostgreSQL",
       badge: ar ? "معزول" : "ISOLATED",
       icon: Cpu,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
@@ -351,7 +351,7 @@ export function ProjectOverview({ lang, project }: Props) {
                       {ar ? "قاعدة البيانات الأساسية" : "Primary Database"}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-zinc-400">
-                      {ar ? "SQLite معزول لكل مشروع" : "Isolated Per-Project SQLite"}
+                      {ar ? "مخطط PostgreSQL معزول لكل مشروع" : "Isolated Per-Project PostgreSQL Schema"}
                     </p>
                     <p className="truncate font-mono text-[11px] text-zinc-500" dir="ltr">
                       {project.environment} · {project.slug}

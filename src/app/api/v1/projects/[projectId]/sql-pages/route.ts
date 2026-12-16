@@ -46,7 +46,7 @@ export async function GET(req: NextRequest, context: Context) {
 
 export async function POST(req: NextRequest, context: Context) {
   return withPages(req, context, async (scope) => {
-    const { slot, query, engine = "catalog" } = (await req.json()) ?? {};
+    const { slot, query, engine = "native" } = (await req.json()) ?? {};
     if (
       !isSlot(slot) ||
       !["native", "catalog"].includes(engine) ||
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest, context: Context) {
 
 export async function PUT(req: NextRequest, context: Context) {
   return withPages(req, context, async (scope) => {
-    const { slot, query, engine = "catalog" } = (await req.json()) ?? {};
+    const { slot, query, engine = "native" } = (await req.json()) ?? {};
     if (
       !isSlot(slot) ||
       !["native", "catalog"].includes(engine) ||

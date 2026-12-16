@@ -1,4 +1,5 @@
 import { tick } from "../src/lib/jobs";
+import { closeCache } from "../src/lib/cache";
 import { prisma } from "../src/lib/db";
 import { setTimeout as delay } from "node:timers/promises";
 const stop = new AbortController();
@@ -16,4 +17,7 @@ async function main() {
     await delay(30000, undefined, { signal: stop.signal }).catch(() => {});
   } while (!stop.signal.aborted);
 }
-main().finally(() => prisma.$disconnect());
+main().finally(async () => {
+  await closeCache();
+  await prisma.$disconnect();
+});

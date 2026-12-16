@@ -24,11 +24,11 @@ const copy = {
     welcomeBack: "مرحباً بعودتك إلى ProjectOS!",
     getStarted: "ابدأ الآن",
     createCardTitle: "إنشاء مشروع ProjectOS جديد",
-    createCardSubtitle: "أنشئ قاعدة بيانات معزولة وواجهات REST ومفاتيح API وتخزين ملفات.",
+    createCardSubtitle: "أنشئ مخطط PostgreSQL معزولاً وواجهات REST ومفاتيح API وتخزين ملفات.",
     noCreateHint: "صلاحية عرض المشاريع فقط. اختر مشروعاً من القائمة لفتحه.",
     quickStart: "إجراءات وقوالب سريعة",
     templateEcommerceTitle: "بدء سريع: مشروع متجر إلكتروني",
-    templateEcommerceDesc: "ابدأ بمشروع جاهز بقاعدة SQLite معزولة وواجهات REST ومفاتيح API.",
+    templateEcommerceDesc: "ابدأ بمشروع جاهز على مخطط PostgreSQL معزول وواجهات REST ومفاتيح API.",
     platformAdminTitle: "إدارة المستخدمين والصلاحيات والسجلات",
     platformAdminDesc: "تحكم في الحسابات والأدوار ومفاتيح الفريق وسجلات النشاط والتنبيهات.",
     search: "البحث في جميع المشاريع…",
@@ -42,8 +42,8 @@ const copy = {
     saving: "جارٍ إنشاء المشروع…",
     createError: "تعذّر إنشاء المشروع.",
     duplicateSlug: "هذا المعرّف مستخدم في مشروع آخر.",
-    engine: "محرك قاعدة البيانات المطلوب",
-    engineHelp: "يُسجَّل الاختيار في الكتالوج، ويحصل المشروع تلقائياً على قاعدة SQLite معزولة ومفاتيح API.",
+    engine: "محرك قاعدة البيانات",
+    engineHelp: "كل مشروع يحصل على مخطط PostgreSQL معزول ومفاتيح API تلقائياً.",
     slugHelp: "استخدم أحرفاً إنجليزية صغيرة أو أرقاماً تفصل بينها شرطات عند الحاجة.",
     close: "إغلاق",
     starAdd: "تثبيت المشروع في المفضلة",
@@ -61,7 +61,7 @@ const copy = {
     noCreateHint: "Read-only catalog access. Select any project from the list to inspect it.",
     quickStart: "Try a template or manage workspace",
     templateEcommerceTitle: "Start an E-Commerce API workspace",
-    templateEcommerceDesc: "Launch a project pre-configured with isolated SQLite, REST endpoints, and API keys.",
+    templateEcommerceDesc: "Launch a project pre-configured with an isolated PostgreSQL schema, REST endpoints, and API keys.",
     platformAdminTitle: "Manage users, permissions & activity logs",
     platformAdminDesc: "Configure roles, team API keys, platform logs, and Telegram/Discord alerts.",
     search: "Search all projects…",
@@ -76,7 +76,7 @@ const copy = {
     createError: "Could not create the project.",
     duplicateSlug: "This identifier is already in use.",
     engine: "Database engine",
-    engineHelp: "Saved in the catalog; every project also includes an isolated SQLite database and API keys.",
+    engineHelp: "Every project receives an isolated PostgreSQL schema and API keys automatically.",
     slugHelp: "Use lowercase English letters or digits, with hyphens between words.",
     close: "Close",
     starAdd: "Star project",
@@ -87,11 +87,7 @@ const copy = {
   },
 };
 
-const engines = [
-  { value: "postgresql", label: "PostgreSQL" },
-  { value: "mysql", label: "MySQL" },
-  { value: "sqlite", label: "SQLite" },
-];
+const engines = [{ value: "postgresql", label: "PostgreSQL" }];
 
 const PAGE_SIZE = 5;
 const FAVORITES_STORAGE_KEY = "projectos-favorite-projects";
@@ -128,7 +124,7 @@ export function ProjectsDashboard({
   const [name, setName] = useState("");
   const [slugOverride, setSlugOverride] = useState<string | null>(null);
   const [description, setDescription] = useState("");
-  const [dbType, setDbType] = useState("sqlite");
+  const [dbType, setDbType] = useState("postgresql");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -199,7 +195,7 @@ export function ProjectsDashboard({
       setName("");
       setSlugOverride(null);
       setDescription("");
-      setDbType("sqlite");
+      setDbType("postgresql");
     }
     setShowCreateModal(true);
   };
@@ -315,9 +311,9 @@ export function ProjectsDashboard({
                       slug: `storefront-${Math.random().toString(36).slice(2, 6)}`,
                       description:
                         lang === "ar"
-                          ? "كتالوج المنتجات والطلبات مع واجهات REST وقاعدة SQLite معزولة"
-                          : "Products & orders workspace with auto-generated REST APIs and isolated SQLite",
-                      dbType: "sqlite",
+                          ? "كتالوج المنتجات والطلبات مع واجهات REST ومخطط PostgreSQL معزول"
+                          : "Products & orders workspace with auto-generated REST APIs and an isolated PostgreSQL schema",
+                      dbType: "postgresql",
                     })
                   }
                   className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"

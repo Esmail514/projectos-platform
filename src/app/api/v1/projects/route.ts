@@ -4,6 +4,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createProjectApiKeyMaterial, requireUser } from "@/lib/auth";
+import { cacheDeletePrefix, cacheKey, cacheRemember, cacheVersion, userCacheVersion } from "@/lib/cache";
+import { tablesForProject } from "@/lib/catalog-cache";
 
 // GET /api/v1/projects - List all projects
 export async function GET(req: NextRequest) {
@@ -11,34 +13,30 @@ export async function GET(req: NextRequest) {
     const auth = await requireUser(req);
     if (auth.error) return auth.error;
     const selected = req.nextUrl.searchParams.get("details");
-    const projects = await prisma.project.findMany({
-      where: projectsFor(auth.user),
-      include: {
-        organization: { select: { id: true, name: true } },
-        memberships: { where: { userId: auth.user.id }, select: { role: true, allowedTables: true } },
-        tables: selected
-          ? false
-          : {
-              include: {
-                columns: true,
-                _count: { select: { records: true } },
-              },
-            },
-      },
-      orderBy: { createdAt: "desc" },
-    });
-    const tables =
-      selected && projects.some((p) => p.id === selected)
-        ? await prisma.tableSchema.findMany({
-            where: { projectId: selected },
-            include: { columns: true, _count: { select: { records: true } } },
-          })
-        : [];
+    const cacheDetails = selected && /^[a-zA-Z0-9-]{1,100}$/.test(selected) ? selected : "invalid";
+    const version = await cacheVersion(userCacheVersion(auth.user.id));
+    const projects = await cacheRemember(
+      cacheKey("projects", auth.user.id, version, cacheDetails),
+      10_000,
+      () =>
+        prisma.project.findMany({
+          where: projectsFor(auth.user),
+          include: {
+            organization: { select: { id: true, name: true } },
+            memberships: { where: { userId: auth.user.id }, select: { role: true, allowedTables: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+    );
+    const selectedTables = selected && projects.some((p) => p.id === selected) ? await tablesForProject(selected) : [];
+    const tableLists = new Map<string, Awaited<ReturnType<typeof tablesForProject>>>(
+      await Promise.all(projects.map(async (project) => [project.id, await tablesForProject(project.id)] as const)),
+    );
     return NextResponse.json({
       success: true,
       projects: projects.map(({ memberships, ...project }) => {
         const scoped = scopeUser(auth.user, memberships[0]?.role ?? "VIEWER", memberships[0]?.allowedTables);
-        const list = selected ? (project.id === selected ? tables : undefined) : project.tables;
+        const list = selected ? (project.id === selected ? selectedTables : undefined) : tableLists.get(project.id);
         const visible =
           project.status !== "active"
             ? []
@@ -60,7 +58,8 @@ export async function POST(req: NextRequest) {
     if (auth.error) return auth.error;
 
     const body = await req.json();
-    const { name, slug, description, dbType = "sqlite" } = body ?? {};
+    const { name, slug, description } = body ?? {};
+    const dbType = "postgresql";
     const cleanSlug =
       typeof slug === "string"
         ? slug
@@ -75,11 +74,10 @@ export async function POST(req: NextRequest) {
       name.length > 160 ||
       !/[a-z0-9]/.test(cleanSlug) ||
       cleanSlug.length > 120 ||
-      (description != null && (typeof description !== "string" || description.length > 2000)) ||
-      !["postgresql", "sqlite", "mysql"].includes(dbType)
+      (description != null && (typeof description !== "string" || description.length > 2000))
     ) {
       return NextResponse.json(
-        { success: false, error: "A valid project name, slug, description, and database type are required" },
+        { success: false, error: "A valid project name, slug, and description are required" },
         { status: 400 },
       );
     }
@@ -176,6 +174,7 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
+    await cacheDeletePrefix(cacheKey("projects", auth.user.id) + ":");
     return NextResponse.json(
       {
         success: true,

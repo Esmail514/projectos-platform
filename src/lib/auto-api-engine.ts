@@ -1,7 +1,7 @@
 import { Prisma, type ColumnSchema, type RecordRow } from "@prisma/client";
 import { prisma } from "./db";
+import { tableForProject } from "./catalog-cache";
 import type { User } from "@/types";
-import { readableTables } from "./access";
 
 export interface QueryOptions {
   limit?: number;
@@ -167,11 +167,13 @@ export async function executeAutoAPI(
 ) {
   const start = performance.now();
   const { recordId: id, user, actorId = user?.id } = options;
-  const table = await prisma.tableSchema.findFirst({
-    where: { projectId, AND: [{ name: tableName }, user ? readableTables(user) : {}] },
-    include: { columns: true },
-  });
-  if (!table) throw new AutoApiError("Table not found", 404);
+  const table = await tableForProject(projectId, tableName);
+  if (
+    !table ||
+    (user && user.keyType === "publishable" && !table.publicRead) ||
+    (user?.allowedTables && !user.allowedTables.includes(tableName))
+  )
+    throw new AutoApiError("Table not found", 404);
   const meta = () => ({ _meta: { durationMs: Math.round((performance.now() - start) * 100) / 100 } });
   if (action === "LIST") {
     const {
@@ -184,24 +186,39 @@ export async function executeAutoAPI(
       value,
     } = options.queryOptions ?? {};
     const column = (name: string) => {
-      if (!table.columns.some((c) => c.name === name)) throw new AutoApiError("Unknown field");
-      return Prisma.sql`json_extract(data,${"$." + name})`;
+      const definition = table.columns.find((c) => c.name === name);
+      if (!definition) throw new AutoApiError("Unknown field");
+      const text = Prisma.sql`("data"::jsonb ->> ${name})`;
+      if (definition.type === "number") return Prisma.sql`(${text})::double precision`;
+      if (definition.type === "boolean") return Prisma.sql`(${text})::boolean`;
+      return text;
     };
     const order =
       sort === "createdAt"
-        ? Prisma.sql`createdAt`
+        ? Prisma.sql`"createdAt"`
         : sort === "updatedAt"
-          ? Prisma.sql`updatedAt`
+          ? Prisma.sql`"updatedAt"`
           : sort === "id"
-            ? Prisma.sql`id`
+            ? Prisma.sql`"id"`
             : column(sort);
     const direction = dir === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-    const where = Prisma.sql`tableId=${table.id} ${q ? Prisma.sql`AND (instr(lower(data),lower(${q}))>0 OR id=${q})` : Prisma.empty} ${filter ? Prisma.sql`AND CAST(${column(filter)} AS TEXT)=${value ?? ""}` : Prisma.empty}`;
+    const filterColumn = filter ? table.columns.find((c) => c.name === filter) : null;
+    if (filter && !filterColumn) throw new AutoApiError("Unknown field");
+    let filterValue: unknown = value ?? "";
+    if (filterColumn?.type === "number") {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed)) throw new AutoApiError("Invalid filter value");
+      filterValue = parsed;
+    } else if (filterColumn?.type === "boolean") {
+      if (!["true", "false"].includes(String(value))) throw new AutoApiError("Invalid filter value");
+      filterValue = String(value) === "true";
+    }
+    const where = Prisma.sql`"tableId"=${table.id} ${q ? Prisma.sql`AND ("data" ILIKE ${"%" + q + "%"} OR "id"=${q})` : Prisma.empty} ${filterColumn ? Prisma.sql`AND ${column(filterColumn.name)}=${filterValue}` : Prisma.empty}`;
     const [rows, counts] = await prisma.$transaction([
       prisma.$queryRaw<
         RecordRow[]
-      >`SELECT * FROM RecordRow WHERE ${where} ORDER BY ${order} ${direction},id DESC LIMIT ${limit} OFFSET ${offset}`,
-      prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) n FROM RecordRow WHERE ${where}`,
+      >`SELECT * FROM "RecordRow" WHERE ${where} ORDER BY ${order} ${direction},"id" DESC LIMIT ${limit} OFFSET ${offset}`,
+      prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "RecordRow" WHERE ${where}`,
     ]);
     return { table: tableName, total: Number(counts[0].n), data: rows.map(decode), ...meta() };
   }
@@ -218,7 +235,7 @@ export async function executeAutoAPI(
       for (const ref of refs) {
         const linked = await tx.$queryRaw<
           unknown[]
-        >`SELECT id FROM RecordRow WHERE tableId=${ref.tableId} AND json_extract(data,${"$." + ref.name})=${id} LIMIT 1`;
+        >`SELECT "id" FROM "RecordRow" WHERE "tableId"=${ref.tableId} AND ("data"::jsonb ->> ${ref.name})=${id} LIMIT 1`;
         if (linked.length) throw new AutoApiError("Referenced by " + ref.name, 409);
       }
       if (!(await tx.recordRow.deleteMany({ where: { id, tableId: table.id } })).count)
