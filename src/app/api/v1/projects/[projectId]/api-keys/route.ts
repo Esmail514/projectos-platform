@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { createProjectApiKeyMaterial, requireUser, type ProjectApiKeyType } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { API_KEYS_CACHE_VERSION, bumpCacheVersion } from "@/lib/cache";
+import { unseal } from "@/lib/vault";
 
 type Context = { params: Promise<{ projectId: string }> };
 
@@ -62,6 +63,16 @@ export async function POST(req: NextRequest, { params }: Context) {
     const body = await req.json().catch(() => ({}));
     const action = typeof body?.action === "string" ? body.action : "create";
 
+    if (action === "reveal") {
+      const keyId = typeof body.keyId === "string" ? body.keyId : "";
+      const key = await prisma.projectApiKey.findFirst({ where: { id: keyId, keyType: "secret", ...activeKeys(projectId) } });
+      if (!key) return NextResponse.json({ error: "API key not found" }, { status: 404 });
+      if (!key.encryptedSecret) return NextResponse.json({ error: "This legacy key cannot be recovered. Rotate it to enable future reveals." }, { status: 409 });
+      const rawKey = unseal(key.encryptedSecret, "project-api-key:" + key.keyHash);
+      await prisma.auditLog.create({ data: { projectId, actorId: auth.user.id, action: "PROJECT_KEY_REVEAL", target: key.id } });
+      return NextResponse.json({ success: true, rawKey }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     if (action === "ensure-pair") {
       const issuedKeys: Partial<Record<ProjectApiKeyType, string>> = {};
       const keys = await prisma.$transaction(async (tx) => {
@@ -85,6 +96,7 @@ export async function POST(req: NextRequest, { params }: Context) {
               keyPrefix: material.keyPrefix,
               keyPreview: material.keyPreview,
               publicKey: material.publicKey,
+              encryptedSecret: material.encryptedSecret,
             },
           });
         }
@@ -133,6 +145,7 @@ export async function POST(req: NextRequest, { params }: Context) {
               keyPrefix: material.keyPrefix,
               keyPreview: material.keyPreview,
               publicKey: target.keyType === "publishable" ? material.rawKey : null,
+              encryptedSecret: material.encryptedSecret,
             },
           });
         } else {
@@ -199,6 +212,7 @@ export async function POST(req: NextRequest, { params }: Context) {
           keyPrefix: material.keyPrefix,
           keyPreview: material.keyPreview,
           publicKey: material.publicKey,
+          encryptedSecret: material.encryptedSecret,
         },
         select: keySelect,
       });

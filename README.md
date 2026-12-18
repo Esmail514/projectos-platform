@@ -41,6 +41,8 @@ Open [the workspace](http://localhost:3000). Run `npm run worker` separately for
 
 ## Verification
 
+Project secret API keys created or rotated with this version are encrypted with the platform master key and can be revealed in project settings by an authorized project administrator. Reveal actions are audited. Keep the master key backed up. Existing hash-only keys remain valid but require rotation to enable later reveals. Apply `npm run upgrade` with the required PostgreSQL connection before running this version to add the nullable encrypted-secret field.
+
 ```sh
 npm run lint
 npm run typecheck

@@ -21,7 +21,6 @@ import type { Project, ProjectApiKeyItem, SystemVitals, TelemetryStats } from "@
 interface Props {
   lang: Language;
   project: Project;
-  onOpenConnect: () => void;
 }
 
 interface VitalsResponse {
@@ -67,7 +66,10 @@ export function ProjectOverview({ lang, project }: Props) {
   const [keysCount, setKeysCount] = useState<number | null>(null);
   const [imagesCount, setImagesCount] = useState<number | null>(null);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
-  const [nativeTablesSummary, setNativeTablesSummary] = useState<{ count: number; rows: number } | null>(null);
+  const [nativeTablesSummary, setNativeTablesSummary] = useState<{
+    count: number;
+    rows: number;
+  } | null>(null);
   const [origin, setOrigin] = useState("");
 
   const vitalsUrl = `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}&period=${timeframe}`;
@@ -76,17 +78,17 @@ export function ProjectOverview({ lang, project }: Props) {
     setOrigin(window.location.origin);
     const controller = new AbortController();
     Promise.allSettled([
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
-      ),
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/db-images`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
-      ),
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
-      ),
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/db-images`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`, { signal: controller.signal }).then(
+        (r) => (r.ok ? r.json() : null),
       ),
     ]).then(([keysRes, imagesRes, emailRes, nativeRes]) => {
       if (controller.signal.aborted) return;
@@ -193,8 +195,16 @@ export function ProjectOverview({ lang, project }: Props) {
       active: tablesCount > 0,
       hasErrors: false,
       stats: [
-        { label: ar ? "الجداول" : "TABLES", value: tablesCount, dot: "bg-emerald-400" },
-        { label: ar ? "السجلات" : "ROWS", value: totalRecords, dot: "bg-zinc-500" },
+        {
+          label: ar ? "الجداول" : "TABLES",
+          value: tablesCount,
+          dot: "bg-emerald-400",
+        },
+        {
+          label: ar ? "السجلات" : "ROWS",
+          value: totalRecords,
+          dot: "bg-zinc-500",
+        },
       ],
     },
     {
@@ -208,13 +218,21 @@ export function ProjectOverview({ lang, project }: Props) {
       ],
     },
     {
-      name: ar ? "المصادقة" : "AUTH",
-      href: "#authentication",
+      name: ar ? "الوصول إلى API" : "API access",
+      href: "#settings",
       active: (keysCount ?? 0) > 0,
       hasErrors: false,
       stats: [
-        { label: ar ? "مفاتيح" : "KEYS", value: keysCount ?? "—", dot: "bg-amber-400" },
-        { label: ar ? "الدور" : "Role", value: project.projectRole ?? "—", dot: "bg-rose-400" },
+        {
+          label: ar ? "مفاتيح" : "KEYS",
+          value: keysCount ?? "—",
+          dot: "bg-amber-400",
+        },
+        {
+          label: ar ? "الدور" : "Role",
+          value: project.projectRole ?? "—",
+          dot: "bg-rose-400",
+        },
       ],
     },
     {
@@ -223,7 +241,11 @@ export function ProjectOverview({ lang, project }: Props) {
       active: (imagesCount ?? 0) > 0 || smtpConfigured === true,
       hasErrors: false,
       stats: [
-        { label: ar ? "ملفات" : "FILES", value: imagesCount ?? "—", dot: "bg-amber-400" },
+        {
+          label: ar ? "ملفات" : "FILES",
+          value: imagesCount ?? "—",
+          dot: "bg-amber-400",
+        },
         {
           label: "SMTP",
           value: smtpConfigured == null ? "—" : smtpConfigured ? 1 : 0,
@@ -438,7 +460,15 @@ export function ProjectOverview({ lang, project }: Props) {
                 }`}
               >
                 {ar
-                  ? ({ "5m": "٥ د", "1h": "ساعة", "24h": "يوم", "7d": "أسبوع", "30d": "٣٠ يومًا" } as const)[period]
+                  ? (
+                      {
+                        "5m": "٥ د",
+                        "1h": "ساعة",
+                        "24h": "يوم",
+                        "7d": "أسبوع",
+                        "30d": "٣٠ يومًا",
+                      } as const
+                    )[period]
                   : period}
               </button>
             ))}

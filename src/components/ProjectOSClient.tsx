@@ -30,9 +30,6 @@ const APIDocumentationModal = dynamic(() =>
 const AuthForm = dynamic(() => import("@/components/AuthForm").then((m) => m.AuthForm));
 const ProjectSqlEditor = dynamic(() => import("@/components/ProjectSqlEditor").then((m) => m.ProjectSqlEditor));
 const ProjectImages = dynamic(() => import("@/components/ProjectImages").then((m) => m.ProjectImages));
-const ProjectApiKeysPanel = dynamic(() =>
-  import("@/components/ProjectApiKeysPanel").then((m) => m.ProjectApiKeysPanel),
-);
 const CommandPaletteModal = dynamic(() =>
   import("@/components/CommandPaletteModal").then((m) => m.CommandPaletteModal),
 );
@@ -96,8 +93,6 @@ const labels = {
     openProjects: "← العودة إلى المشاريع",
     settings: "الإعدادات",
     selectProject: "اختر مشروعاً من القائمة لعرض لوحة العمل.",
-    connectTitle: "الاتصال ومفاتيح API",
-    connectDesc: "استخدم رابط المشروع والمفاتيح لربط تطبيقاتك.",
     close: "إغلاق",
   },
   en: {
@@ -111,8 +106,6 @@ const labels = {
     openProjects: "← Back to all projects",
     settings: "Settings",
     selectProject: "Select a project from the welcome screen to open its workspace.",
-    connectTitle: "Connect & API Keys",
-    connectDesc: "Connect your client or backend using the project endpoint and API keys.",
     close: "Close",
   },
 };
@@ -125,7 +118,7 @@ export default function ProjectOSClient() {
   const [tableId, setTableId] = useState<string>();
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState(false);
-  const [modal, setModal] = useState<"schema" | "alerts" | "docs" | "connect" | "command" | null>(null);
+  const [modal, setModal] = useState<"schema" | "alerts" | "docs" | "command" | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState(false);
@@ -143,10 +136,12 @@ export default function ProjectOSClient() {
   const permissions = selectedProject?.projectPermissions ?? currentUser?.permissions;
   const scoped =
     currentUser && selectedProject
-      ? { ...currentUser, projectRole: selectedProject.projectRole, permissions }
+      ? {
+          ...currentUser,
+          projectRole: selectedProject.projectRole,
+          permissions,
+        }
       : currentUser;
-  const canManageKeys =
-    permissions?.manage_schema === true && ["ADMIN", "OWNER"].includes(selectedProject?.projectRole ?? "");
   const canManageSchema = permissions?.manage_schema === true;
   const canUseSql = canManageSchema && permissions?.execute_sql === true;
   const canRunNative = canUseSql && permissions?.write_records === true && permissions?.delete_records === true;
@@ -371,7 +366,10 @@ export default function ProjectOSClient() {
     setProjects((previous) =>
       previous.map((project) =>
         project.id === table.projectId
-          ? { ...project, tables: [...(project.tables ?? []).filter((item) => item.id !== table.id), table] }
+          ? {
+              ...project,
+              tables: [...(project.tables ?? []).filter((item) => item.id !== table.id), table],
+            }
           : project,
       ),
     );
@@ -407,7 +405,7 @@ export default function ProjectOSClient() {
         onLanguageChange={changeLanguage}
         onOpenAlerts={selectedProject ? undefined : () => setModal("alerts")}
         onOpenDocs={selectedProject ? () => setModal("docs") : undefined}
-        onOpenConnect={selectedProject ? () => setModal("connect") : undefined}
+        onOpenConnect={selectedProject ? () => navigateTab("settings") : undefined}
         onOpenCommand={currentUser ? () => setModal("command") : undefined}
         currentUser={currentUser}
         projects={projects}
@@ -495,8 +493,16 @@ export default function ProjectOSClient() {
                 </a>
                 <nav aria-label={copy.settings} className="flex flex-wrap gap-2">
                   {[
-                    { id: "usersControl" as const, label: t.usersControl, visible: permissions?.manage_users },
-                    { id: "logs" as const, label: t.liveLogs, visible: permissions?.view_monitoring },
+                    {
+                      id: "usersControl" as const,
+                      label: t.usersControl,
+                      visible: permissions?.manage_users,
+                    },
+                    {
+                      id: "logs" as const,
+                      label: t.liveLogs,
+                      visible: permissions?.view_monitoring,
+                    },
                   ]
                     .filter((item) => item.visible)
                     .map(({ id, label }) => (
@@ -574,12 +580,7 @@ export default function ProjectOSClient() {
                 />
               )}
               {activeTab === "overview" && (
-                <ProjectOverview
-                  key={selectedProject.id}
-                  lang={lang}
-                  project={selectedProject}
-                  onOpenConnect={() => setModal("connect")}
-                />
+                <ProjectOverview key={selectedProject.id} lang={lang} project={selectedProject} />
               )}
               {activeTab === "tables" && (
                 <section className="mx-auto max-w-6xl space-y-5">
@@ -620,7 +621,7 @@ export default function ProjectOSClient() {
                   lang={lang}
                   project={selectedProject}
                   currentUser={scoped!}
-                  onCurrentUserChanged={() => void checkSession()}
+                  refresh={refreshProjects}
                 />
               )}
               {activeTab === "storage" && (
@@ -686,7 +687,11 @@ export default function ProjectOSClient() {
       {issued && currentUser && issued.projectId === selectedProject?.id && (
         <Modal
           title={lang === "ar" ? "احفظ المفتاح السري الآن" : "Save your secret key now"}
-          description={lang === "ar" ? "لن يظهر هذا المفتاح مجددًا بعد الإغلاق." : "This key will not be shown again."}
+          description={
+            lang === "ar"
+              ? "يمكنك إظهار هذا المفتاح لاحقًا من إعدادات المشروع، قسم مفاتيح API."
+              : "You can reveal this key later in project settings under API Keys."
+          }
           closeLabel={copy.close}
           onClose={() => setIssued(undefined)}
         >
@@ -717,17 +722,6 @@ export default function ProjectOSClient() {
       )}
       {modal === "docs" && currentUser && selectedProject && (
         <APIDocumentationModal lang={lang} isOpen projectId={selectedProject.id} onClose={() => setModal(null)} />
-      )}
-      {modal === "connect" && currentUser && selectedProject && (
-        <Modal
-          title={copy.connectTitle}
-          description={copy.connectDesc}
-          closeLabel={copy.close}
-          onClose={() => setModal(null)}
-          className="max-w-3xl"
-        >
-          <ProjectApiKeysPanel lang={lang} project={selectedProject} canManage={canManageKeys} />
-        </Modal>
       )}
       {modal === "command" && currentUser && (
         <CommandPaletteModal

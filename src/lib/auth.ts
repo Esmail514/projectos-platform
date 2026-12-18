@@ -1,4 +1,4 @@
-import { digest } from "./vault";
+import { digest, seal } from "./vault";
 import crypto from "crypto";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
@@ -121,6 +121,7 @@ export function createProjectApiKeyMaterial(keyType: ProjectApiKeyType) {
     keyPrefix,
     keyPreview: `${rawKey.slice(0, 12)}••••${rawKey.slice(-4)}`,
     publicKey: keyType === "publishable" ? rawKey : null,
+    encryptedSecret: keyType === "secret" ? seal(rawKey, "project-api-key:" + hashProjectApiKey(rawKey)) : null,
   };
 }
 

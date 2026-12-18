@@ -140,6 +140,7 @@ export async function POST(req: NextRequest) {
                 keyPrefix: secret.keyPrefix,
                 keyPreview: secret.keyPreview,
                 publicKey: null,
+                encryptedSecret: secret.encryptedSecret,
               },
             ],
           },

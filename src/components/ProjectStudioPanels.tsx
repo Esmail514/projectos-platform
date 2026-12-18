@@ -22,6 +22,7 @@ import {
 import { DocumentationContent } from "@/components/APIDocumentationModal";
 import { ProjectApiKeysPanel } from "@/components/ProjectApiKeysPanel";
 import { ProjectEmail } from "@/components/ProjectEmail";
+import { AppAccounts } from "@/components/studio/ProjectAdmin";
 
 import { type Language } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
@@ -140,7 +141,9 @@ export function ProjectDatabaseView({
 
         <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-dark p-5">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-white">{ar ? "مخطط PostgreSQL المعزول" : "Isolated Project PostgreSQL"}</h2>
+            <h2 className="font-semibold text-white">
+              {ar ? "مخطط PostgreSQL المعزول" : "Isolated Project PostgreSQL"}
+            </h2>
             <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
               POSTGRESQL
             </span>
@@ -150,7 +153,9 @@ export function ProjectDatabaseView({
               {ar ? "تعذّر قراءة جداول PostgreSQL." : "Could not inspect PostgreSQL tables."}
             </p>
           ) : !nativeTables ? (
-            <p className="text-sm text-slate-400">{ar ? "جارٍ فحص مخطط PostgreSQL…" : "Inspecting PostgreSQL schema…"}</p>
+            <p className="text-sm text-slate-400">
+              {ar ? "جارٍ فحص مخطط PostgreSQL…" : "Inspecting PostgreSQL schema…"}
+            </p>
           ) : nativeTables.length === 0 ? (
             <p className="rounded-lg border border-dashed border-cyber-border p-4 text-sm text-slate-400">
               {ar
@@ -184,45 +189,50 @@ export function ProjectAuthenticationView({
   lang,
   project,
   currentUser,
-
-  initialIssuedKeys,
+  refresh,
 }: {
   lang: Language;
   project: Project;
   currentUser: User;
-  onCurrentUserChanged: () => void;
-  initialIssuedKeys?: { publishable?: string; secret?: string } | null;
+  refresh: () => void;
 }) {
   const ar = lang === "ar";
-  const canManageKeys =
+  const canManageAccounts =
     currentUser.permissions?.manage_schema === true && ["OWNER", "ADMIN"].includes(project.projectRole ?? "");
 
   return (
-    <section className="mx-auto max-w-6xl space-y-8">
+    <section className="mx-auto max-w-6xl space-y-6">
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <KeyRound className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "المصادقة ومفاتيح API" : "Authentication & API Keys"}
+          {ar ? "حسابات التطبيق" : "App authentication"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
-            ? "إدارة مفاتيح الوصول الخاصة بهذا المشروع وحسابات الفريق."
-            : "Manage project-scoped Publishable & Secret API keys and platform team access."}
+            ? "إدارة تسجيل المستخدمين وحسابات تطبيقك. مفاتيح API متاحة في إعدادات المشروع."
+            : "Manage registration and your application's users. API keys are available in project settings."}
         </p>
       </header>
 
-      <div className="rounded-2xl border border-cyber-border bg-cyber-card/40 p-5">
-        <ProjectApiKeysPanel
-          lang={lang}
-          project={project}
-          canManage={canManageKeys}
-          initialIssuedKeys={initialIssuedKeys}
-        />
+      {canManageAccounts ? (
+        <AppAccounts project={project} ar={ar} refresh={refresh} />
+      ) : (
+        <p className="rounded-xl border border-cyber-border bg-cyber-dark p-4 text-sm text-slate-300">
+          {ar
+            ? "إدارة حسابات التطبيق متاحة لمالك المشروع والمشرفين."
+            : "App account management is available to project owners and administrators."}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <a className="studio-button" href="#settings">
+          {ar ? "إدارة مفاتيح API" : "Manage API keys"}
+        </a>
+        {canManageAccounts && (
+          <a className="studio-button" href={"?project=" + encodeURIComponent(project.id) + "&tool=team#operations"}>
+            {ar ? "إدارة فريق المشروع" : "Project team"}
+          </a>
+        )}
       </div>
-
-      <a className="studio-button" href={"?project=" + project.id + "&tool=team#operations"}>
-        {ar ? "إدارة الفريق" : "Project team"}
-      </a>
     </section>
   );
 }
@@ -251,10 +261,11 @@ export function ProjectFunctionsView({ lang, project }: { lang: Language; projec
 
 export function ProjectComputeView({ lang, project }: { lang: Language; project: Project }) {
   const ar = lang === "ar";
-  const { data } = useMonitoringPoll<{ success: boolean; vitals: SystemVitals; stats: TelemetryStats }>(
-    `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`,
-    5_000,
-  );
+  const { data } = useMonitoringPoll<{
+    success: boolean;
+    vitals: SystemVitals;
+    stats: TelemetryStats;
+  }>(`/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`, 5_000);
   const vitals = data?.vitals;
 
   return (
@@ -319,10 +330,10 @@ export function ProjectRealtimeView({
   canManageAlerts: boolean;
 }) {
   const ar = lang === "ar";
-  const { data } = useMonitoringPoll<{ success: boolean; stats: TelemetryStats }>(
-    `/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`,
-    5_000,
-  );
+  const { data } = useMonitoringPoll<{
+    success: boolean;
+    stats: TelemetryStats;
+  }>(`/api/v1/monitoring/vitals?projectId=${encodeURIComponent(project.id)}`, 5_000);
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
@@ -377,15 +388,15 @@ export function ProjectAdvisorsView({ lang, project }: { lang: Language; project
   useEffect(() => {
     const controller = new AbortController();
     Promise.allSettled([
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
-      ),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/api-keys`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
       fetch(`/api/v1/monitoring/failures?projectId=${encodeURIComponent(project.id)}`, {
         signal: controller.signal,
       }).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, { signal: controller.signal }).then((r) =>
-        r.ok ? r.json() : null,
-      ),
+      fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/email-send`, {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
     ]).then(([keysRes, failRes, mailRes]) => {
       if (controller.signal.aborted) return;
       if (keysRes.status === "fulfilled" && keysRes.value?.keys) setKeys(keysRes.value.keys);
@@ -603,13 +614,11 @@ export function ProjectSettingsView({
   lang,
   project,
   currentUser,
-  initialIssuedKeys,
   onOpenAlerts,
 }: {
   lang: Language;
   project: Project;
   currentUser: User;
-  initialIssuedKeys?: { publishable?: string; secret?: string } | null;
   onOpenAlerts?: () => void;
 }) {
   const ar = lang === "ar";
@@ -617,7 +626,7 @@ export function ProjectSettingsView({
     currentUser.permissions?.manage_schema === true && ["OWNER", "ADMIN"].includes(project.projectRole ?? "");
 
   return (
-    <section className="mx-auto max-w-5xl space-y-6">
+    <section className="mx-auto max-w-6xl min-w-0 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white">{ar ? "إعدادات المشروع" : "Project Settings"}</h1>
@@ -654,13 +663,8 @@ export function ProjectSettingsView({
         </div>
       </div>
 
-      <div className="rounded-2xl border border-cyber-border bg-cyber-card/40 p-5">
-        <ProjectApiKeysPanel
-          lang={lang}
-          project={project}
-          canManage={canManage}
-          initialIssuedKeys={initialIssuedKeys}
-        />
+      <div className="min-w-0 rounded-2xl border border-cyber-border bg-cyber-card/40 p-4 sm:p-5">
+        <ProjectApiKeysPanel lang={lang} project={project} canManage={canManage} />
       </div>
     </section>
   );

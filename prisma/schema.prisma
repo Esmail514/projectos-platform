@@ -75,6 +75,7 @@ model ProjectApiKey {
   keyPrefix     String
   keyPreview    String
   publicKey     String?
+  encryptedSecret String?
   isActive      Boolean   @default(true)
   lastUsedAt    DateTime?
   createdAt     DateTime  @default(now())

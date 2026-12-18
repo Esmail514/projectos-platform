@@ -73,37 +73,94 @@ export function Sidebar({
 
   const groups: SidebarItem[][] = [
     [
-      { id: "operations", label: ar ? "إدارة المشروع" : "Project operations", icon: Blocks },
-      { id: "overview", label: ar ? "نظرة عامة" : "Project Overview", icon: Home },
-      { id: "tables", label: ar ? "محرّر الجداول" : "Table Editor", icon: Table2 },
+      {
+        id: "overview",
+        label: ar ? "نظرة عامة" : "Project Overview",
+        icon: Home,
+      },
+      {
+        id: "operations",
+        label: ar ? "إدارة المشروع" : "Project operations",
+        icon: Blocks,
+      },
+    ],
+    [
+      {
+        id: "tables",
+        label: ar ? "محرّر الجداول" : "Table Editor",
+        icon: Table2,
+      },
       {
         id: "sql",
         label: ar ? "محرّر SQL" : "SQL Editor",
         icon: SquareTerminal,
         visible: Boolean(permissions?.manage_schema && permissions?.execute_sql),
       },
+      {
+        id: "database",
+        label: ar ? "قاعدة البيانات" : "Database",
+        icon: Database,
+      },
+      {
+        id: "storage",
+        label: ar ? "التخزين والصور" : "Storage",
+        icon: FolderClosed,
+      },
     ],
     [
-      { id: "database", label: ar ? "قاعدة البيانات" : "Database", icon: Database },
-      { id: "authentication", label: ar ? "المصادقة والمفاتيح" : "Authentication", icon: KeyRound },
-      { id: "storage", label: ar ? "التخزين والصور" : "Storage", icon: FolderClosed },
+      {
+        id: "authentication",
+        label: ar ? "حسابات التطبيق" : "App authentication",
+        icon: KeyRound,
+      },
       { id: "functions", label: ar ? "واجهات API" : "REST API", icon: Webhook },
-      { id: "compute", label: ar ? "الموارد والأداء" : "Compute", icon: Hexagon, badge: ar ? "جديد" : "NEW" },
-      { id: "realtime", label: ar ? "البريد والتحديثات" : "Activity & email", icon: MousePointerClick },
+      {
+        id: "compute",
+        label: ar ? "الموارد والأداء" : "Compute",
+        icon: Hexagon,
+      },
+      {
+        id: "realtime",
+        label: ar ? "البريد والتحديثات" : "Activity & email",
+        icon: MousePointerClick,
+      },
+      {
+        id: "integrations",
+        label: ar ? "التكاملات" : "Integrations",
+        icon: Blocks,
+      },
     ],
     [
-      { id: "advisors", label: ar ? "التنبيهات والنصائح" : "Advisors", icon: Lightbulb, dot: hasAdvisorWarning },
+      {
+        id: "advisors",
+        label: ar ? "التنبيهات والنصائح" : "Advisors",
+        icon: Lightbulb,
+        dot: hasAdvisorWarning,
+      },
       {
         id: "observability",
         label: ar ? "المراقبة" : "Observability",
         icon: Telescope,
         visible: Boolean(permissions?.view_monitoring),
       },
-      { id: "logs", label: ar ? "السجلات" : "Logs", icon: List, visible: Boolean(permissions?.view_monitoring) },
-      { id: "integrations", label: ar ? "التكاملات" : "Integrations", icon: Blocks },
+      {
+        id: "logs",
+        label: ar ? "السجلات" : "Logs",
+        icon: List,
+        visible: Boolean(permissions?.view_monitoring),
+      },
     ],
-    [{ id: "settings", label: ar ? "إعدادات المشروع" : "Project Settings", icon: Settings }],
+    [
+      {
+        id: "settings",
+        label: ar ? "إعدادات المشروع" : "Project Settings",
+        icon: Settings,
+      },
+    ],
   ];
+  const groupLabels = ar
+    ? ["المشروع", "البيانات", "التطبيق والتكاملات", "المراقبة", "الإعدادات"]
+    : ["Project", "Data", "App & integrations", "Monitoring", "Settings"];
 
   const isActive = (id: WorkspaceTab) =>
     activeTab === id ||
@@ -124,10 +181,17 @@ export function Sidebar({
           return (
             <div
               key={groupIndex}
+              role="group"
+              aria-label={groupLabels[groupIndex]}
               className={`flex gap-1 lg:flex-col lg:gap-0.5 ${
                 groupIndex > 0 ? "lg:mt-2.5 lg:border-t lg:border-cyber-border lg:pt-2.5" : ""
               }`}
             >
+              {!collapsed && (
+                <p className="mb-1 hidden px-2.5 text-xs font-medium text-slate-500 lg:block">
+                  {groupLabels[groupIndex]}
+                </p>
+              )}
               {visibleItems.map(({ id, label, icon: Icon, badge, dot }) => {
                 const active = isActive(id);
                 return (

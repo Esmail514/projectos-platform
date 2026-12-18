@@ -175,7 +175,7 @@ export function Navbar({
                   className="ms-1 inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#1C1C1C] px-2.5 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-[#252525]"
                 >
                   <Plug className="size-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>{ar ? "اتصال" : "Connect"}</span>
+                  <span>{ar ? "مفاتيح API" : "API Keys"}</span>
                 </button>
               )}
             </>

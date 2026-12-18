@@ -23,12 +23,21 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
 
   const tabs: { id: WorkspaceTab; label: string }[] = useMemo(
     () => [
-      { id: "operations", label: ar ? "إدارة المشروع والنسخ والمهام والمحتوى" : "Operations, backups, jobs & content" },
-      { id: "overview", label: ar ? "نظرة عامة على المشروع" : "Project Overview" },
+      {
+        id: "overview",
+        label: ar ? "نظرة عامة على المشروع" : "Project Overview",
+      },
+      {
+        id: "operations",
+        label: ar ? "إدارة المشروع والنسخ والمهام والمحتوى" : "Operations, backups, jobs & content",
+      },
       { id: "tables", label: ar ? "محرّر الجداول" : "Table Editor" },
       { id: "sql", label: ar ? "محرّر SQL" : "SQL Editor" },
       { id: "database", label: ar ? "قاعدة البيانات" : "Database" },
-      { id: "authentication", label: ar ? "المصادقة والمفاتيح" : "Authentication & Keys" },
+      {
+        id: "authentication",
+        label: ar ? "حسابات التطبيق" : "App authentication",
+      },
       { id: "storage", label: ar ? "التخزين والصور" : "Storage" },
       { id: "functions", label: ar ? "واجهات API" : "REST API" },
       { id: "compute", label: ar ? "الموارد والأداء" : "Compute" },
@@ -37,7 +46,10 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
       { id: "observability", label: ar ? "المراقبة" : "Observability" },
       { id: "logs", label: ar ? "السجلات" : "Logs" },
       { id: "integrations", label: ar ? "التكاملات" : "Integrations" },
-      { id: "settings", label: ar ? "إعدادات المشروع ومفاتيح API" : "Project Settings & API Keys" },
+      {
+        id: "settings",
+        label: ar ? "إعدادات المشروع ومفاتيح API" : "Project Settings & API Keys",
+      },
     ],
     [ar],
   );
