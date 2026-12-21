@@ -5,55 +5,88 @@ import dynamic from "next/dynamic";
 import { Shield } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { Navbar } from "@/components/Navbar";
+import { ShimmerBlock, ShimmerLines, ShimmerWorkspace } from "@/components/Shimmer";
 import { Sidebar, type WorkspaceTab } from "@/components/Sidebar";
 import { translations, type Language } from "@/lib/i18n";
 import type { Project, TableSchema, User } from "@/types";
 
-const Workspace = dynamic(() => import("./studio/Workspace").then((m) => m.Workspace), { ssr: false });
-const AccountView = dynamic(() => import("./studio/Account").then((m) => m.AccountView));
-const ProjectsDashboard = dynamic(() => import("@/components/ProjectsDashboard").then((m) => m.ProjectsDashboard));
-const ProjectOverview = dynamic(() => import("@/components/ProjectOverview").then((m) => m.ProjectOverview));
-const ProjectTables = dynamic(() => import("@/components/ProjectTables").then((m) => m.ProjectTables));
-const ProjectRequestFailures = dynamic(() =>
-  import("@/components/ProjectRequestFailures").then((m) => m.ProjectRequestFailures),
+const tabFallback = () => <ShimmerWorkspace />;
+
+const Workspace = dynamic(() => import("./studio/Workspace").then((m) => m.Workspace), {
+  ssr: false,
+  loading: tabFallback,
+});
+const AccountView = dynamic(() => import("./studio/Account").then((m) => m.AccountView), { loading: tabFallback });
+const ProjectsDashboard = dynamic(() => import("@/components/ProjectsDashboard").then((m) => m.ProjectsDashboard), {
+  loading: tabFallback,
+});
+const ProjectOverview = dynamic(() => import("@/components/ProjectOverview").then((m) => m.ProjectOverview), {
+  loading: tabFallback,
+});
+const ProjectTables = dynamic(() => import("@/components/ProjectTables").then((m) => m.ProjectTables), {
+  loading: tabFallback,
+});
+const ProjectRequestFailures = dynamic(
+  () => import("@/components/ProjectRequestFailures").then((m) => m.ProjectRequestFailures),
+  { loading: tabFallback },
 );
 const SchemaDesigner = dynamic(() => import("@/components/SchemaDesigner").then((m) => m.SchemaDesigner));
-const ObservabilityCenter = dynamic(() =>
-  import("@/components/ObservabilityCenter").then((m) => m.ObservabilityCenter),
+const ObservabilityCenter = dynamic(
+  () => import("@/components/ObservabilityCenter").then((m) => m.ObservabilityCenter),
+  { loading: tabFallback },
 );
-const LiveLogsViewer = dynamic(() => import("@/components/LiveLogsViewer").then((m) => m.LiveLogsViewer));
-const UserManagementView = dynamic(() => import("@/components/UserManagementView").then((m) => m.UserManagementView));
+const LiveLogsViewer = dynamic(() => import("@/components/LiveLogsViewer").then((m) => m.LiveLogsViewer), {
+  loading: tabFallback,
+});
+const UserManagementView = dynamic(
+  () => import("@/components/UserManagementView").then((m) => m.UserManagementView),
+  { loading: tabFallback },
+);
 const AlertSettingsModal = dynamic(() => import("@/components/AlertSettingsModal").then((m) => m.AlertSettingsModal));
 const APIDocumentationModal = dynamic(() =>
   import("@/components/APIDocumentationModal").then((m) => m.APIDocumentationModal),
 );
 const AuthForm = dynamic(() => import("@/components/AuthForm").then((m) => m.AuthForm));
-const ProjectSqlEditor = dynamic(() => import("@/components/ProjectSqlEditor").then((m) => m.ProjectSqlEditor));
-const ProjectImages = dynamic(() => import("@/components/ProjectImages").then((m) => m.ProjectImages));
+const ProjectSqlEditor = dynamic(() => import("@/components/ProjectSqlEditor").then((m) => m.ProjectSqlEditor), {
+  loading: tabFallback,
+});
+const ProjectImages = dynamic(() => import("@/components/ProjectImages").then((m) => m.ProjectImages), {
+  loading: tabFallback,
+});
 const CommandPaletteModal = dynamic(() =>
   import("@/components/CommandPaletteModal").then((m) => m.CommandPaletteModal),
 );
-const ProjectDatabaseView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectDatabaseView),
+const ProjectDatabaseView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectDatabaseView),
+  { loading: tabFallback },
 );
-const ProjectAuthenticationView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectAuthenticationView),
+const ProjectAuthenticationView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectAuthenticationView),
+  { loading: tabFallback },
 );
-const ProjectFunctionsView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectFunctionsView),
+const ProjectFunctionsView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectFunctionsView),
+  { loading: tabFallback },
 );
-const ProjectComputeView = dynamic(() => import("@/components/ProjectStudioPanels").then((m) => m.ProjectComputeView));
-const ProjectRealtimeView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectRealtimeView),
+const ProjectComputeView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectComputeView),
+  { loading: tabFallback },
 );
-const ProjectAdvisorsView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectAdvisorsView),
+const ProjectRealtimeView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectRealtimeView),
+  { loading: tabFallback },
 );
-const ProjectIntegrationsView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectIntegrationsView),
+const ProjectAdvisorsView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectAdvisorsView),
+  { loading: tabFallback },
 );
-const ProjectSettingsView = dynamic(() =>
-  import("@/components/ProjectStudioPanels").then((m) => m.ProjectSettingsView),
+const ProjectIntegrationsView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectIntegrationsView),
+  { loading: tabFallback },
+);
+const ProjectSettingsView = dynamic(
+  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectSettingsView),
+  { loading: tabFallback },
 );
 
 const workspaceTabs: WorkspaceTab[] = [
@@ -161,7 +194,7 @@ export default function ProjectOSClient() {
     setSessionLoading(true);
     setSessionError(false);
     try {
-      const response = await fetch("/api/v1/auth/me", { signal });
+      const response = await fetch("/api/v1/auth/me", { signal, cache: "no-store" });
       if (response.status === 401) {
         const data = await response.json();
         if (!signal?.aborted) {
@@ -190,6 +223,7 @@ export default function ProjectOSClient() {
     try {
       const response = await fetch("/api/v1/projects?details=" + encodeURIComponent(projectId ?? "summary"), {
         signal: controller.signal,
+        cache: "no-store",
       });
       if (response.status === 401) {
         if (!controller.signal.aborted) {
@@ -293,7 +327,7 @@ export default function ProjectOSClient() {
     setLoggingOut(true);
     setLogoutError(false);
     try {
-      const response = await fetch("/api/v1/auth/logout", { method: "POST" });
+      const response = await fetch("/api/v1/auth/logout", { method: "POST", cache: "no-store" });
       if (!response.ok) throw new Error("Sign out failed");
       projectRequest.current?.abort();
       setProjects([]);
@@ -443,9 +477,14 @@ export default function ProjectOSClient() {
                 <Shield className="size-6" aria-hidden="true" />
               </div>
               {sessionLoading ? (
-                <p role="status" className="mt-3 text-slate-300">
-                  {copy.sessionLoading}
-                </p>
+                <div role="status" aria-busy="true" aria-label={copy.sessionLoading} className="mt-3 space-y-4">
+                  <span className="sr-only">{copy.sessionLoading}</span>
+                  <ShimmerBlock className="h-6 w-44" />
+                  <ShimmerLines count={2} label={copy.sessionLoading} />
+                  <ShimmerBlock className="h-11 w-full rounded-lg" />
+                  <ShimmerBlock className="h-11 w-full rounded-lg" />
+                  <ShimmerBlock className="h-11 w-full rounded-lg" />
+                </div>
               ) : sessionError ? (
                 <div className="mt-3 space-y-5">
                   <p role="alert" className="text-rose-200">
@@ -546,12 +585,11 @@ export default function ProjectOSClient() {
               )}
             </section>
           ) : !selectedProject ? (
+            projectsLoading ? (
+              <ShimmerWorkspace label={copy.projectLoading} />
+            ) : (
             <section className="mx-auto max-w-2xl space-y-4 rounded-xl border border-cyber-border bg-cyber-dark p-6">
-              {projectsLoading ? (
-                <p role="status" className="text-slate-300">
-                  {copy.projectLoading}
-                </p>
-              ) : projectsError ? (
+              {projectsError ? (
                 <div className="space-y-3">
                   <p role="alert" className="text-rose-200">
                     {copy.projectError}
@@ -569,6 +607,7 @@ export default function ProjectOSClient() {
                 </>
               )}
             </section>
+            )
           ) : (
             <>
               {activeTab === "operations" && (

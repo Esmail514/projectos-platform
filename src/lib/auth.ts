@@ -156,16 +156,41 @@ function getProjectKeyPermissions(keyType: string): Record<Permission, boolean> 
   };
 }
 
-// Session Creation
+// Session Cookie & Creation
+export const SESSION_COOKIE_NAME = "projectos_session";
+export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+const SESSION_REVOKED_TTL_MS = 15_000;
+
+export function sessionCookieOptions(maxAge = SESSION_MAX_AGE_SECONDS) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production" && process.env.PROJECTOS_COOKIE_SECURE !== "false",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge,
+  };
+}
+
+const sessionCacheId = (hash: string) => cacheKey("auth", "session", hash);
+const sessionRevokedCacheId = (hash: string) => cacheKey("auth", "session-revoked", hash);
+
+export async function revokeCachedSessions(tokenHashes: string[]): Promise<void> {
+  const unique = [...new Set(tokenHashes.filter(Boolean))];
+  if (!unique.length) return;
+  await Promise.all(unique.map((hash) => cacheSet(sessionRevokedCacheId(hash), "1", SESSION_REVOKED_TTL_MS)));
+  await cacheDelete(...unique.map(sessionCacheId));
+}
+
 export async function createSession(userId: string, device?: string) {
   const token = crypto.randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000); // 30 days
+  const normalizedDevice = device?.trim().slice(0, 240) || null;
 
   await prisma.session.create({
     data: {
       userId,
       token: digest(token),
-      device: device?.slice(0, 240),
+      device: normalizedDevice,
       expiresAt,
     },
     select: { token: true },
@@ -227,7 +252,7 @@ const PROJECT_API_KEY_CACHE_TTL_MS = 30_000;
 const PROJECT_API_KEY_MISS_TTL_MS = 10_000;
 const API_KEY_TOUCH_TTL_MS = 5 * 60_000;
 
-type CachedAuthUser = { user: User; version: number };
+type CachedAuthUser = { user: User; version: number; expiresAt?: Date };
 
 const publicUserSelect = {
   id: true,
@@ -248,6 +273,7 @@ function anonymous(): AuthResult {
 
 function cachedSessionHit(cached: CachedAuthUser, version: number): AuthResult | null {
   if (cached.version !== version) return null;
+  if (cached.expiresAt && new Date(cached.expiresAt) <= new Date()) return null;
   return { user: cached.user, permissions: getUserPermissions(cached.user) };
 }
 
@@ -335,7 +361,7 @@ async function resolveUserApiKey(rawKey: string): Promise<AuthResult> {
 
 async function resolveSession(token: string): Promise<AuthResult> {
   const hash = digest(token);
-  const cacheId = cacheKey("auth", "session", hash);
+  const cacheId = sessionCacheId(hash);
   const cached = await cacheGet<CachedAuthUser>(cacheId);
   if (cached) {
     const hit = cachedSessionHit(cached, await cacheVersion(userCacheVersion(cached.user.id)));
@@ -345,13 +371,15 @@ async function resolveSession(token: string): Promise<AuthResult> {
     where: { token: hash },
     include: { user: { select: publicUserSelect } },
   });
-  if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+  if (!session || session.expiresAt <= new Date() || !session.user.isActive) {
     await cacheDelete(cacheId);
     return anonymous();
   }
   const version = await cacheVersion(userCacheVersion(session.user.id));
   const ttl = Math.min(SESSION_CACHE_TTL_MS, session.expiresAt.getTime() - Date.now());
-  if (ttl > 0) await cacheSet(cacheId, { user: session.user, version }, ttl);
+  if (ttl > 0 && !(await cacheGet<string>(sessionRevokedCacheId(hash)))) {
+    await cacheSet(cacheId, { user: session.user, expiresAt: session.expiresAt, version }, ttl);
+  }
   return { user: session.user as unknown as User, permissions: getUserPermissions(session.user) };
 }
 
@@ -378,7 +406,7 @@ export async function getCurrentUser(
       return await resolveProjectApiKey(bearerToken, options?.projectId);
     }
 
-    const token = bearerToken ?? req.cookies.get("projectos_session")?.value;
+    const token = bearerToken ?? req.cookies.get(SESSION_COOKIE_NAME)?.value;
     if (!token) return anonymous();
     return await resolveSession(token);
   } catch {

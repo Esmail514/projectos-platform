@@ -2,6 +2,7 @@
 
 import { RefreshCw, Search, Terminal } from "lucide-react";
 import { useState } from "react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import { Language, translations } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
 import { AuditLogItem } from "@/types";
@@ -89,9 +90,24 @@ export function LiveLogsViewer({ lang, projectId }: { lang: Language; projectId?
       )}
 
       {!data && errorStatus === null && (
-        <p role="status" className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4 text-sm text-slate-300">
-          {labels.loading}
-        </p>
+        <ShimmerStatus
+          label={labels.loading}
+          className="divide-y divide-cyber-border rounded-xl border border-cyber-border bg-cyber-card/60"
+        >
+          <div className="p-4">
+            <ShimmerBlock className="h-11 w-full max-w-md rounded-lg" />
+          </div>
+          {Array.from({ length: 4 }, (_, idx) => (
+            <div key={idx} className="space-y-2 px-4 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <ShimmerBlock className="h-3.5 w-20" />
+                <ShimmerBlock className="h-5 w-28" />
+                <ShimmerBlock className="h-4 w-36" />
+              </div>
+              <ShimmerBlock className="h-3 w-44" />
+            </div>
+          ))}
+        </ShimmerStatus>
       )}
 
       {data && (

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState, type ReactNode, type FormEvent, type InputHTMLAttributes } from "react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import type { Project } from "@/types";
 export type Props = { project: Project; ar: boolean; refresh: () => void };
 export type Item<T = Record<string, unknown>> = { id: string; name: string; updatedAt: string; data: T };
@@ -84,7 +85,10 @@ export function usePanel<T>(url: string, ar: boolean) {
           </button>
         </p>
       ) : busy || data === undefined ? (
-        <p>…</p>
+        <ShimmerStatus label={ar ? "جارٍ التحميل…" : "Loading…"} className="flex items-center gap-2 py-2">
+          <ShimmerBlock className="h-3.5 w-32" />
+          <ShimmerBlock className="h-3.5 w-20" />
+        </ShimmerStatus>
       ) : notice ? (
         <p className="text-emerald-300 py-2">{notice}</p>
       ) : null}

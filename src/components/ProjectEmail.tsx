@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import type { Language } from "@/lib/i18n";
 import type { Project } from "@/types";
 
@@ -43,7 +44,11 @@ export function ProjectEmail({ project, lang }: { project: Project; lang: Langua
         <p className="mb-2 text-sm text-cyber-glow"><bdi>{project.name}</bdi></p>
         <h1 className="text-2xl font-semibold text-white">{ar ? "البريد الإلكتروني" : "Email"}</h1>
       </header>
-      {config === "loading" && <p role="status">{ar ? "جارٍ التحقق من إعدادات الإرسال…" : "Checking email configuration…"}</p>}
+      {config === "loading" && (
+        <ShimmerStatus label={ar ? "جارٍ التحقق من إعدادات الإرسال…" : "Checking email configuration…"} className="py-1">
+          <ShimmerBlock className="h-5 w-52" />
+        </ShimmerStatus>
+      )}
       {config === "error" && <p role="alert" className="text-rose-200">{ar ? "تعذّر التحقق من إعدادات البريد." : "Could not check email configuration."}</p>}
       {config === "missing" && <p className="rounded-xl border border-amber-400/35 bg-amber-400/10 p-4 text-sm text-amber-100">{ar ? "يلزم ضبط PROJECTOS_SMTP_URL وPROJECTOS_SMTP_FROM على الخادم لتفعيل الإرسال." : "Set PROJECTOS_SMTP_URL and PROJECTOS_SMTP_FROM on the server to enable email delivery."}</p>}
       <form onSubmit={send} aria-busy={status === "pending"} className="rounded-xl border border-cyber-border bg-cyber-card p-4 sm:p-6">

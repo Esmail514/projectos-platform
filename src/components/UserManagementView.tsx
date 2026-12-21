@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Copy, KeyRound, Pencil, Trash2, UserPlus } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import { translations, type Language } from "@/lib/i18n";
 import type { Permission, User, UserRole } from "@/types";
 
@@ -173,7 +174,11 @@ export function UserManagementView({ lang, currentUser, onCurrentUserChanged }: 
       </div>
 
       {notice && <p role="status" className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{copy[notice]}</p>}
-      {loading && <p role="status" className="text-sm text-slate-300">{copy.loading}</p>}
+      {loading && (
+        <ShimmerStatus label={copy.loading}>
+          <ShimmerTableRows columns={5} rows={4} />
+        </ShimmerStatus>
+      )}
       {loadError && <div className="flex flex-wrap items-center gap-3"><p role="alert" className="text-sm text-rose-200">{copy.loadError}</p><button type="button" className={secondary} onClick={() => void loadUsers()}>{copy.retry}</button></div>}
       {!loading && !loadError && users.length === 0 && <p className="rounded-xl border border-dashed border-cyber-border p-6 text-center text-slate-300">{copy.empty}</p>}
 

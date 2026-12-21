@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, Clock, Cpu, HardDrive, RefreshCw, Zap } from "lucide-react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import { Language, translations } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
 import { SystemVitals, TelemetryStats } from "@/types";
@@ -133,9 +134,25 @@ export function ObservabilityCenter({ lang, project }: { lang: Language; project
       )}
 
       {!data && errorStatus === null && (
-        <p role="status" className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4 text-sm text-slate-300">
-          {labels.loading}
-        </p>
+        <ShimmerStatus label={labels.loading} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <div key={idx} className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card/60 p-4">
+                <ShimmerBlock className="h-4 w-24" />
+                <ShimmerBlock className="h-7 w-20" />
+                <ShimmerBlock className="h-3 w-32" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card/60 p-5">
+            <ShimmerBlock className="h-5 w-48" />
+            <div className="grid gap-2 sm:grid-cols-3">
+              <ShimmerBlock className="h-16 w-full rounded-lg" />
+              <ShimmerBlock className="h-16 w-full rounded-lg" />
+              <ShimmerBlock className="h-16 w-full rounded-lg" />
+            </div>
+          </div>
+        </ShimmerStatus>
       )}
 
       {vitals && stats && metrics && (

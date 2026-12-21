@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ShimmerBlock, ShimmerCardGrid, ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import type { Language } from "@/lib/i18n";
 import type { NativeTableInfo, Project } from "@/types";
 
@@ -306,9 +307,11 @@ export function ProjectSqlEditor({
           </button>
         </div>
         {loadingPages && (
-          <p role="status" className="text-sm text-slate-300">
-            {copy.loadPages}
-          </p>
+          <ShimmerStatus label={copy.loadPages} className="flex gap-2">
+            <ShimmerBlock className="h-10 w-24 rounded-lg" />
+            <ShimmerBlock className="h-10 w-24 rounded-lg" />
+            <ShimmerBlock className="h-10 w-24 rounded-lg" />
+          </ShimmerStatus>
         )}
         {pageError && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -420,6 +423,15 @@ export function ProjectSqlEditor({
           )}
         </div>
       </form>
+      {pending && (
+        <ShimmerStatus
+          label={copy.running}
+          className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card p-4"
+        >
+          <ShimmerBlock className="h-5 w-36" />
+          <ShimmerTableRows columns={4} rows={3} />
+        </ShimmerStatus>
+      )}
       {statements && (
         <section
           className="min-w-0 space-y-4 rounded-xl border border-cyber-border bg-cyber-card p-4"
@@ -497,7 +509,7 @@ export function ProjectSqlEditor({
           </a>
         </div>
         {loadingTables ? (
-          <p className="text-sm text-slate-400">{copy.loadPages}</p>
+          <ShimmerCardGrid count={2} label={copy.loadPages} />
         ) : nativeTables.length === 0 ? (
           <p className="rounded-lg border border-dashed border-cyber-border p-3 text-sm text-slate-400">
             {copy.noTables}

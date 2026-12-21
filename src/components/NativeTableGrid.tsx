@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import { type Language } from "@/lib/i18n";
 import type { NativeTableColumn, NativeTableInfo, Project, User } from "@/types";
 
@@ -288,9 +289,9 @@ export function NativeTableGrid({
       )}
 
       {loading ? (
-        <p role="status" className="py-6 text-center text-sm text-slate-300">
-          {labels.loading}
-        </p>
+        <ShimmerStatus label={labels.loading}>
+          <ShimmerTableRows columns={Math.max(3, Math.min(6, table.columns.length))} rows={5} />
+        </ShimmerStatus>
       ) : error ? (
         <p role="alert" className="py-6 text-center text-sm text-rose-200">
           {error}

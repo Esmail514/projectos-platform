@@ -80,26 +80,26 @@ export function Workspace(props: Props) {
   const owner = project.projectRole === "OWNER" && project.projectPermissions?.manage_schema;
   const admin = owner || (project.projectRole === "ADMIN" && project.projectPermissions?.manage_schema);
   const sections = [
-    { id: "project", label: ar ? "البيئة" : "Environment", allowed: owner, render: <Lifecycle {...props} /> },
+    { id: "project", label: ar ? "حالة المشروع والبيئة" : "Status & Environment", allowed: owner, render: <Lifecycle {...props} /> },
     { id: "team", label: ar ? "الفريق" : "Team", allowed: admin, render: <Team {...props} /> },
-    { id: "backup", label: ar ? "النسخ والاستعادة" : "Backups", allowed: owner, render: <Backups {...props} /> },
+    { id: "backup", label: ar ? "النسخ الاحتياطي" : "Backups", allowed: owner, render: <Backups {...props} /> },
     {
       id: "schema",
-      label: ar ? "المخطط وواجهات REST" : "Schema & REST",
+      label: ar ? "نشر الجداول كـ API" : "Publish Tables as API",
       allowed: admin,
       render: <Schema {...props} />,
     },
     { id: "file", label: ar ? "الملفات" : "Files", allowed: true, render: <Files {...props} /> },
-    { id: "users", label: ar ? "حسابات التطبيق" : "App users", allowed: admin, render: <AppAccounts {...props} /> },
+    { id: "users", label: ar ? "مستخدمو التطبيق" : "App Users", allowed: admin, render: <AppAccounts {...props} /> },
     {
       id: "function",
-      label: ar ? "الدوال" : "Functions",
+      label: ar ? "الدوال البرمجية" : "Functions",
       allowed: admin,
       render: <CodeTools {...props} secret={false} />,
     },
-    { id: "connections", label: ar ? "الاتصالات" : "Connections", allowed: owner, render: <Connections {...props} /> },
-    { id: "secret", label: ar ? "الأسرار" : "Secrets", allowed: owner, render: <CodeTools {...props} secret /> },
-    { id: "jobs", label: ar ? "المهام" : "Jobs", allowed: owner, render: <Jobs {...props} /> },
+    { id: "connections", label: ar ? "المصادر الخارجية" : "External Sources", allowed: owner, render: <Connections {...props} /> },
+    { id: "secret", label: ar ? "المفاتيح السرية" : "Secrets", allowed: owner, render: <CodeTools {...props} secret /> },
+    { id: "jobs", label: ar ? "المهام المجدولة" : "Scheduled Jobs", allowed: owner, render: <Jobs {...props} /> },
     {
       id: "report",
       label: ar ? "التقارير" : "Reports",
@@ -108,13 +108,13 @@ export function Workspace(props: Props) {
     },
     {
       id: "assistant",
-      label: ar ? "المساعد" : "Assistant",
+      label: ar ? "مساعد الأعطال" : "Incident Assistant",
       allowed: project.projectPermissions?.write_records && project.projectPermissions?.view_monitoring,
       render: <Assistant {...props} />,
     },
     {
       id: "posts",
-      label: ar ? "المحتوى" : "Content",
+      label: ar ? "تحليل المنشورات" : "Content Insights",
       allowed: project.projectPermissions?.write_records,
       render: <Content {...props} />,
     },
@@ -124,7 +124,7 @@ export function Workspace(props: Props) {
   return (
     <section className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-baseline gap-3">
-        <h1 className="font-bold text-2xl">{ar ? "إدارة المشروع" : "Project operations"}</h1>
+        <h1 className="font-bold text-2xl">{ar ? "أدوات المشروع" : "Project Tools"}</h1>
         <span className="text-zinc-400">
           {project.name} · {project.environment}
         </span>

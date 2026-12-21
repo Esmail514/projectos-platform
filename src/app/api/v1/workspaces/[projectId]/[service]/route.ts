@@ -14,6 +14,10 @@ import {
   API_KEYS_CACHE_VERSION,
   APP_SESSIONS_CACHE_VERSION,
   bumpCacheVersion,
+  cacheDelete,
+  cacheKey,
+  cacheSet,
+  cacheVersion,
   invalidateUserCache,
   nativeCacheVersion,
   projectCacheVersion,
@@ -279,10 +283,21 @@ async function handler(req: NextRequest, { params }: Context) {
           await log("APP_REGISTRATION", String(body.enabled));
         } else {
           const id = field(body.id);
-          await prisma.$transaction([
-            prisma.appUser.update({ where: { projectId, id }, data: { active: body.active === true } }),
-            prisma.appSession.deleteMany({ where: { userId: id } }),
-          ]);
+          const sessionVersion = await cacheVersion(APP_SESSIONS_CACHE_VERSION);
+          const deletedHashes = await prisma.$transaction(async (tx) => {
+            await tx.appUser.update({ where: { projectId, id }, data: { active: body.active === true } });
+            const existing = await tx.appSession.findMany({ where: { userId: id }, select: { hash: true } });
+            await tx.appSession.deleteMany({ where: { userId: id } });
+            return existing.map((session) => session.hash);
+          });
+          if (deletedHashes.length) {
+            await Promise.all(
+              deletedHashes.map((hash) => cacheSet(cacheKey("apps", "session-revoked", projectId, hash), "1", 15_000)),
+            );
+            await cacheDelete(
+              ...deletedHashes.map((hash) => cacheKey("apps", "session", projectId, sessionVersion, hash)),
+            );
+          }
           await bumpCacheVersion(APP_SESSIONS_CACHE_VERSION);
           await log("APP_USER_STATUS", id);
         }

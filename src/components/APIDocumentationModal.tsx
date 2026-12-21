@@ -3,6 +3,7 @@
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
+import { ShimmerBlock, ShimmerLines, ShimmerStatus } from "@/components/Shimmer";
 import { Language, translations } from "@/lib/i18n";
 
 interface OpenAPISpec {
@@ -144,9 +145,11 @@ export function DocumentationContent({ lang, projectId }: { lang: Language; proj
 
   if (!spec)
     return (
-      <p role="status" className="text-sm text-slate-300">
-        {labels.loading}
-      </p>
+      <ShimmerStatus label={labels.loading} className="space-y-4 py-2">
+        <ShimmerBlock className="h-10 w-full rounded-lg" />
+        <ShimmerLines count={4} label={labels.loading} />
+        <ShimmerBlock className="h-24 w-full rounded-lg" />
+      </ShimmerStatus>
     );
 
   const paths = Object.entries(spec.paths);

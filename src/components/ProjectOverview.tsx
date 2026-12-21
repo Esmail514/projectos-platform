@@ -14,6 +14,7 @@ import {
   Server,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ShimmerBlock } from "@/components/Shimmer";
 import { type Language } from "@/lib/i18n";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
 import type { Project, ProjectApiKeyItem, SystemVitals, TelemetryStats } from "@/types";
@@ -151,7 +152,14 @@ export function ProjectOverview({ lang, project }: Props) {
     },
     {
       label: ar ? "الجداول" : "TABLES",
-      value: ar ? `${tablesCount} جدول · ${totalRecords} سجل` : `${tablesCount} tables · ${totalRecords} rows`,
+      value:
+        nativeTablesSummary === null ? (
+          <ShimmerBlock className="mt-0.5 inline-block h-4 w-24" />
+        ) : ar ? (
+          `${tablesCount} جدول · ${totalRecords} سجل`
+        ) : (
+          `${tablesCount} tables · ${totalRecords} rows`
+        ),
       icon: Database,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
       href: "#tables",
@@ -159,22 +167,33 @@ export function ProjectOverview({ lang, project }: Props) {
     {
       label: ar ? "مفاتيح API" : "API KEYS",
       value:
-        keysCount === null
-          ? "…"
-          : keysCount > 0
-            ? ar
-              ? `${keysCount} مفاتيح نشطة`
-              : `${keysCount} active keys`
-            : ar
-              ? "غير مُنشأة"
-              : "Not generated",
+        keysCount === null ? (
+          <ShimmerBlock className="mt-0.5 inline-block h-4 w-24" />
+        ) : keysCount > 0 ? (
+          ar ? (
+            `${keysCount} مفاتيح نشطة`
+          ) : (
+            `${keysCount} active keys`
+          )
+        ) : ar ? (
+          "غير مُنشأة"
+        ) : (
+          "Not generated"
+        ),
       icon: KeyRound,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
       href: "#settings",
     },
     {
       label: ar ? "التخزين" : "STORAGE",
-      value: imagesCount === null ? "…" : ar ? `${imagesCount} ملفات` : `${imagesCount} stored files`,
+      value:
+        imagesCount === null ? (
+          <ShimmerBlock className="mt-0.5 inline-block h-4 w-20" />
+        ) : ar ? (
+          `${imagesCount} ملفات`
+        ) : (
+          `${imagesCount} stored files`
+        ),
       icon: FolderClosed,
       iconClass: "border-white/[0.08] bg-[#1A1A1A] text-zinc-400",
       href: "#storage",
@@ -477,17 +496,20 @@ export function ProjectOverview({ lang, project }: Props) {
 
         {stats && vitalsData && stats.totalRequests > 0 ? (
           <RequestHistory points={vitalsData.points} ar={ar} />
+        ) : errorStatus === null && !stats ? (
+          <div role="status" aria-busy="true" aria-label={ar ? "جارٍ تحميل القياسات…" : "Loading metrics…"} className="space-y-2">
+            <span className="sr-only">{ar ? "جارٍ تحميل القياسات…" : "Loading metrics…"}</span>
+            <ShimmerBlock className="h-24 w-full rounded-lg" />
+          </div>
         ) : (
           <p role="status" className="text-sm text-zinc-400">
             {errorStatus !== null
               ? ar
                 ? "القياسات غير متاحة"
                 : "Metrics unavailable"
-              : stats
-                ? ar
-                  ? "لا توجد طلبات مسجّلة"
-                  : "No requests recorded"
-                : "…"}
+              : ar
+                ? "لا توجد طلبات مسجّلة"
+                : "No requests recorded"}
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

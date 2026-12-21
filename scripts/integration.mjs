@@ -242,15 +242,25 @@ async function test() {
   await call(ws + "/function", { name: "total", body: "return input.a+input.b" });
   assert.equal((await call("/functions/" + id + "/total", { a: 2, b: 3 })).result, 5);
   const appRoot = "/apps/" + id;
+  const otherAppRoot = "/apps/" + b.project.id;
   const creds = { email: "app@example.test", password: randomUUID() };
   await call(appRoot + "/register", creds, 403, pub);
   await call(ws + "/users", { action: "registration", enabled: true });
   const registered = await call(appRoot + "/register", creds, 201, pub);
   const appToken = { authorization: "Bearer " + registered.token };
   assert.equal((await call(appRoot + "/me", undefined, 200, appToken)).email, creds.email);
+  await call(otherAppRoot + "/me", undefined, 401, appToken);
+  await call(otherAppRoot + "/logout", {}, 401, appToken);
+  assert.equal((await call(appRoot + "/me", undefined, 200, appToken)).email, creds.email);
   await call("/projects", undefined, 401, appToken);
   await call(appRoot + "/logout", {}, 200, appToken);
   await call(appRoot + "/me", undefined, 401, appToken);
+  const appLogin = await call(appRoot + "/login", creds, 200, pub);
+  const appLoginToken = { authorization: "Bearer " + appLogin.token };
+  await call(appRoot + "/me", undefined, 200, appLoginToken);
+  await call(ws + "/users", { id: registered.id, active: false });
+  await call(appRoot + "/me", undefined, 401, appLoginToken);
+  await call(ws + "/users", { id: registered.id, active: true });
   const cohort = { account: "demo", format: "text", channel: "social", paid: false };
   const rows = Array.from({ length: 6 }, (_, i) => ({
     ...cohort,
@@ -316,6 +326,7 @@ async function test() {
   assert.equal((await call("/projects/" + b.project.id + "/products")).total, 0);
   await call(ws + "/project", { name: "sample", status: "paused", environment: "development" });
   await call(items, undefined, 403);
+  await call(appRoot + "/me", undefined, 404, appLoginToken);
   await call(ws + "/project", { name: "sample", status: "active", environment: "development" });
   const stats = await call("/monitoring/vitals?period=24h&projectId=" + id);
   assert.equal(stats.points.length, 20);
@@ -324,11 +335,78 @@ async function test() {
   projectIds.push(demo.project.id);
   const demoPath = "/projects/" + demo.project.id;
   assert.equal((await call(demoPath + "/orders")).data[0].product_id, (await call(demoPath + "/products")).data[0].id);
+  const loginRes = await fetch(base + "/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "user-agent": "IntegrationTest/1.0" },
+    body: JSON.stringify({ email, password }),
+  });
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.headers.get("cache-control"), "private, no-store");
+  const loginCookie = loginRes.headers.get("set-cookie") ?? "";
+  assert.match(loginCookie, /projectos_session=/i);
+  assert.match(loginCookie, /HttpOnly/i);
+  assert.match(loginCookie, /SameSite=lax/i);
+  assert.match(loginCookie, /Path=\//i);
+  assert.match(loginCookie, /Max-Age=2592000/i);
+  const extraSession = await loginRes.json();
+  const extraAuth = { authorization: "Bearer " + extraSession.token };
+  const meRes = await fetch(base + "/api/v1/auth/me", { headers: extraAuth });
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.headers.get("cache-control"), "private, no-store");
+  requests += 2;
+  await call("/account", undefined, 401, pub);
+  await call("/account", undefined, 401, priv);
+  const accountState = await call("/account");
+  const currentRow = accountState.sessions.find((s) => s.current);
+  const otherRow = accountState.sessions.find((s) => !s.current);
+  assert.ok(currentRow && otherRow && otherRow.device === "IntegrationTest/1.0");
+  await call("/account", { action: "revoke", id: currentRow.id }, 409);
+  await call("/account", { action: "revoke", id: "missing-session-id" }, 404);
+  await call("/account", { action: "revoke", id: otherRow.id });
+  await call("/auth/me", undefined, 401, extraAuth);
+  const secondExtra = await call("/auth/login", { email, password }, 200, {});
+  const thirdExtra = await call("/auth/login", { email, password }, 200, {});
+  await call("/auth/me", undefined, 200, { authorization: "Bearer " + secondExtra.token });
+  await call("/auth/me", undefined, 200, { authorization: "Bearer " + thirdExtra.token });
+  await call("/account", { action: "revoke_all" });
+  await call("/auth/me", undefined, 401, { authorization: "Bearer " + secondExtra.token });
+  await call("/auth/me", undefined, 401, { authorization: "Bearer " + thirdExtra.token });
+  await call("/auth/me", undefined, 200);
+  const logoutRes = await fetch(base + "/api/v1/auth/logout", {
+    method: "POST",
+    headers: { cookie: loginCookie.split(";")[0] },
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(logoutRes.headers.get("cache-control"), "private, no-store");
+  const clearCookie = logoutRes.headers.get("set-cookie") ?? "";
+  assert.match(clearCookie, /projectos_session=;/i);
+  assert.match(clearCookie, /HttpOnly/i);
+  assert.match(clearCookie, /SameSite=lax/i);
+  assert.match(clearCookie, /Max-Age=0/i);
+  requests++;
+  const tempPassword = randomUUID();
+  const tempUser = (
+    await call("/users", {
+      name: "Session Test User",
+      email: "session-test@example.test",
+      password: tempPassword,
+      role: "VIEWER",
+    }, 201)
+  ).user;
+  const tempLogin = await call("/auth/login", { email: tempUser.email, password: tempPassword }, 200, {});
+  const tempAuth = { authorization: "Bearer " + tempLogin.token };
+  await call("/auth/me", undefined, 200, tempAuth);
+  await call("/users/" + tempUser.id, { password: randomUUID() }, 200, access, "PATCH");
+  await call("/auth/me", undefined, 401, tempAuth);
+  await call("/users/" + tempUser.id, undefined, 200, access, "DELETE");
   const setup = await call("/account", { action: "setup", password });
   const totp = new TOTP({ secret: setup.secret });
   if (Date.now() % 30000 > 26000) await new Promise((r) => setTimeout(r, 4100));
   const previous = totp.generate({ timestamp: Date.now() - 30000 });
+  const mfaOther = await call("/auth/login", { email, password }, 200, {});
+  await call("/auth/me", undefined, 200, { authorization: "Bearer " + mfaOther.token });
   await call("/account", { action: "enable", password, otp: previous });
+  await call("/auth/me", undefined, 401, { authorization: "Bearer " + mfaOther.token });
   await call("/auth/login", { email, password, otp: previous }, 401, {});
   await call("/auth/login", { email, password }, 401, {});
   const mfa = await call("/auth/login", { email, password, otp: totp.generate() }, 200, {});

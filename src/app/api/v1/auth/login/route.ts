@@ -1,7 +1,13 @@
 import { throttled, verifyOtp } from "@/lib/account";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { verifyPassword, createSession, getUserPermissions } from "@/lib/auth";
+import {
+  verifyPassword,
+  createSession,
+  getUserPermissions,
+  SESSION_COOKIE_NAME,
+  sessionCookieOptions,
+} from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -53,28 +59,23 @@ export async function POST(req: NextRequest) {
     );
     const permissions = getUserPermissions(user);
 
-    const response = NextResponse.json({
-      success: true,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        permissions,
+    const response = NextResponse.json(
+      {
+        success: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          permissions,
+        },
+        token: session.token,
       },
-      token: session.token,
-    });
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
 
     // Set HTTP-only Cookie for security
-    response.cookies.set("projectos_session", session.token, {
-      httpOnly: true,
-      secure:
-        process.env.NODE_ENV === "production" &&
-        process.env.PROJECTOS_COOKIE_SECURE !== "false",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 30 * 24 * 60 * 60, // 30 days
-    });
+    response.cookies.set(SESSION_COOKIE_NAME, session.token, sessionCookieOptions());
 
     return response;
   } catch {

@@ -1,17 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getBearerToken, requireUser, verifyPassword } from "@/lib/auth";
+import {
+  getBearerToken,
+  requireUser,
+  revokeCachedSessions,
+  SESSION_COOKIE_NAME,
+  verifyPassword,
+} from "@/lib/auth";
 import { authenticator, throttled, verifyOtp } from "@/lib/account";
 import { digest, seal, unseal } from "@/lib/vault";
 import { bumpCacheVersion, invalidateUserCache, projectCacheVersion } from "@/lib/cache";
 
-const fail = (status = 400) => NextResponse.json({ error: "Check credentials or invitation" }, { status });
+const noStore = { "Cache-Control": "private, no-store" };
+const fail = (status = 400, error = "Check credentials or invitation") =>
+  NextResponse.json({ error }, { status, headers: noStore });
 async function account(req: NextRequest) {
-  const token = getBearerToken(req) ?? req.cookies.get("projectos_session")?.value;
+  const token = getBearerToken(req) ?? req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token || req.headers.has("x-api-key") || req.headers.has("apikey")) return;
-  const auth = await requireUser(req);
-  if (auth.error) return;
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: auth.user.id } });
+  const auth = await requireUser(req, undefined, { human: true });
+  if (auth.error || auth.user.keyType) return;
+  const user = await prisma.user.findUnique({ where: { id: auth.user.id } });
+  if (!user) return;
   return { user, hash: digest(token) };
 }
 export async function GET(req: NextRequest) {
@@ -40,7 +49,7 @@ export async function GET(req: NextRequest) {
         current: token === hash,
       })),
     },
-    { headers: { "Cache-Control": "private, no-store" } },
+    { headers: noStore },
   );
 }
 export async function POST(req: NextRequest) {
@@ -49,7 +58,25 @@ export async function POST(req: NextRequest) {
   const { user, hash } = result;
   const { action, id, password, otp } = (await req.json().catch(() => ({}))) ?? {};
   if (action === "revoke" && typeof id === "string") {
-    await prisma.session.deleteMany({ where: { id, userId: user.id, token: { not: hash } } });
+    const target = await prisma.session.findFirst({
+      where: { id, userId: user.id },
+      select: { id: true, token: true },
+    });
+    if (!target) return fail(404, "Session not found");
+    if (target.token === hash) return fail(409, "Cannot revoke the current session");
+    await prisma.session.deleteMany({ where: { id: target.id, userId: user.id, token: { not: hash } } });
+    await revokeCachedSessions([target.token]);
+    await invalidateUserCache(user.id);
+  } else if (action === "revoke_all") {
+    const deletedTokens = await prisma.$transaction(async (tx) => {
+      const others = await tx.session.findMany({
+        where: { userId: user.id, token: { not: hash } },
+        select: { token: true },
+      });
+      await tx.session.deleteMany({ where: { userId: user.id, token: { not: hash } } });
+      return others.map((s) => s.token);
+    });
+    await revokeCachedSessions(deletedTokens);
     await invalidateUserCache(user.id);
   } else if (["accept", "decline"].includes(action) && typeof id === "string") {
     let acceptedProjectId: string | null = null;
@@ -100,17 +127,23 @@ export async function POST(req: NextRequest) {
       if (delta === null) return fail();
       lastOtpStep = BigInt(Math.floor(now / 30000) + delta);
     } else if (action !== "disable" || !(await verifyOtp(user, otp))) return fail();
-    await prisma.$transaction([
-      prisma.user.update({
+    const deletedTokens = await prisma.$transaction(async (tx) => {
+      const others = await tx.session.findMany({
+        where: { userId: user.id, token: { not: hash } },
+        select: { token: true },
+      });
+      await tx.user.update({
         where: { id: user.id, otpPending: user.otpPending, otpSecret: user.otpSecret },
         data: { otpSecret: enable ? user.otpPending : null, otpPending: null, lastOtpStep },
-      }),
-      prisma.session.deleteMany({ where: { userId: user.id, token: { not: hash } } }),
-      prisma.auditLog.create({
+      });
+      await tx.session.deleteMany({ where: { userId: user.id, token: { not: hash } } });
+      await tx.auditLog.create({
         data: { actorId: user.id, target: user.email, action: enable ? "MFA_ENABLE" : "MFA_DISABLE" },
-      }),
-    ]);
+      });
+      return others.map((s) => s.token);
+    });
+    await revokeCachedSessions(deletedTokens);
     await invalidateUserCache(user.id);
   }
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true }, { headers: noStore });
 }

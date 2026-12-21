@@ -75,19 +75,19 @@ export function Sidebar({
     [
       {
         id: "overview",
-        label: ar ? "نظرة عامة" : "Project Overview",
+        label: ar ? "نظرة عامة" : "Overview",
         icon: Home,
       },
       {
         id: "operations",
-        label: ar ? "إدارة المشروع" : "Project operations",
+        label: ar ? "أدوات المشروع" : "Project Tools",
         icon: Blocks,
       },
     ],
     [
       {
         id: "tables",
-        label: ar ? "محرّر الجداول" : "Table Editor",
+        label: ar ? "الجداول والبيانات" : "Tables & Data",
         icon: Table2,
       },
       {
@@ -103,49 +103,49 @@ export function Sidebar({
       },
       {
         id: "storage",
-        label: ar ? "التخزين والصور" : "Storage",
+        label: ar ? "مخزن الصور" : "Image Storage",
         icon: FolderClosed,
       },
     ],
     [
       {
         id: "authentication",
-        label: ar ? "حسابات التطبيق" : "App authentication",
+        label: ar ? "مستخدمو التطبيق" : "App Users",
         icon: KeyRound,
       },
-      { id: "functions", label: ar ? "واجهات API" : "REST API", icon: Webhook },
+      { id: "functions", label: ar ? "توثيق واجهات API" : "REST API Docs", icon: Webhook },
       {
         id: "compute",
-        label: ar ? "الموارد والأداء" : "Compute",
+        label: ar ? "أداء الخادم" : "Server Resources",
         icon: Hexagon,
       },
       {
         id: "realtime",
-        label: ar ? "البريد والتحديثات" : "Activity & email",
+        label: ar ? "البريد وحركة الطلبات" : "Email & Traffic",
         icon: MousePointerClick,
       },
       {
         id: "integrations",
-        label: ar ? "التكاملات" : "Integrations",
+        label: ar ? "التنبيهات والتكاملات" : "Alerts & Email Setup",
         icon: Blocks,
       },
     ],
     [
       {
         id: "advisors",
-        label: ar ? "التنبيهات والنصائح" : "Advisors",
+        label: ar ? "فحص الجاهزية" : "Readiness Check",
         icon: Lightbulb,
         dot: hasAdvisorWarning,
       },
       {
         id: "observability",
-        label: ar ? "المراقبة" : "Observability",
+        label: ar ? "مراقبة الأداء والأخطاء" : "Monitoring & Errors",
         icon: Telescope,
         visible: Boolean(permissions?.view_monitoring),
       },
       {
         id: "logs",
-        label: ar ? "السجلات" : "Logs",
+        label: ar ? "سجل النشاط" : "Activity Log",
         icon: List,
         visible: Boolean(permissions?.view_monitoring),
       },
@@ -153,14 +153,14 @@ export function Sidebar({
     [
       {
         id: "settings",
-        label: ar ? "إعدادات المشروع" : "Project Settings",
+        label: ar ? "الإعدادات ومفاتيح API" : "Settings & API Keys",
         icon: Settings,
       },
     ],
   ];
   const groupLabels = ar
-    ? ["المشروع", "البيانات", "التطبيق والتكاملات", "المراقبة", "الإعدادات"]
-    : ["Project", "Data", "App & integrations", "Monitoring", "Settings"];
+    ? ["المشروع", "البيانات", "المستخدمون والربط", "المراقبة والفحوص", "الإعدادات"]
+    : ["Project", "Data & Storage", "Users & APIs", "Monitoring & Checks", "Settings"];
 
   const isActive = (id: WorkspaceTab) =>
     activeTab === id ||

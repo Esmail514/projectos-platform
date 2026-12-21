@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Database, Plus, Search, SquareTerminal } from "lucide-react";
 import { DataGrid } from "@/components/DataGrid";
 import { NativeTableGrid } from "@/components/NativeTableGrid";
+import { ShimmerBlock, ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import { translations, type Language } from "@/lib/i18n";
 import type { NativeTableInfo, Project, TableSchema, User } from "@/types";
 
@@ -205,9 +206,20 @@ export function ProjectTables({
           )}
         </div>
       ) : loadingNative ? (
-        <p role="status" className="rounded-xl border border-dashed border-cyber-border p-6 text-center text-slate-300">
-          {ar ? "جارٍ تحميل الجداول…" : "Loading tables…"}
-        </p>
+        <ShimmerStatus
+          label={ar ? "جارٍ تحميل الجداول…" : "Loading tables…"}
+          className="grid min-w-0 gap-4 xl:grid-cols-[minmax(13rem,1fr)_minmax(0,3fr)]"
+        >
+          <div className="space-y-2 rounded-xl border border-cyber-border bg-cyber-card/60 p-3">
+            <ShimmerBlock className="h-10 w-full rounded-lg" />
+            <ShimmerBlock className="h-9 w-full rounded-lg" />
+            <ShimmerBlock className="h-9 w-full rounded-lg" />
+            <ShimmerBlock className="h-9 w-full rounded-lg" />
+          </div>
+          <div className="rounded-xl border border-cyber-border bg-cyber-card/60 p-4">
+            <ShimmerTableRows columns={4} rows={5} />
+          </div>
+        </ShimmerStatus>
       ) : (
         <p className="rounded-xl border border-dashed border-cyber-border p-6 text-center text-slate-300">
           {t.noTablesFound}

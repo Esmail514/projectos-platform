@@ -3,6 +3,7 @@
 import { Send } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/Modal";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import { Language, translations } from "@/lib/i18n";
 
 interface Props {
@@ -156,7 +157,18 @@ function AlertSettingsForm({ lang }: { lang: Language }) {
     );
   }
 
-  if (!config || !draft) return <p role="status" className="text-sm text-slate-300">{labels.loading}</p>;
+  if (!config || !draft)
+    return (
+      <ShimmerStatus label={labels.loading} className="space-y-4 py-2">
+        <ShimmerBlock className="h-11 w-full rounded-lg" />
+        <ShimmerBlock className="h-11 w-full rounded-lg" />
+        <ShimmerBlock className="h-11 w-full rounded-lg" />
+        <div className="flex gap-2">
+          <ShimmerBlock className="h-10 w-28 rounded-lg" />
+          <ShimmerBlock className="h-10 w-28 rounded-lg" />
+        </div>
+      </ShimmerStatus>
+    );
 
   const settings = config;
   const values = draft;

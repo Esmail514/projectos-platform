@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Compass, Flame, FolderGit2, Search, Shield, Star } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { ShimmerProjectRows } from "@/components/Shimmer";
 import { type Language, translations } from "@/lib/i18n";
 import type { Project, User } from "@/types";
 
@@ -403,12 +404,7 @@ export function ProjectsDashboard({
             )}
 
             {projectsLoading && projects.length === 0 ? (
-              <p
-                role="status"
-                className="rounded-xl border border-white/[0.06] bg-[#141414] p-6 text-center text-sm text-zinc-300"
-              >
-                {labels.loading}
-              </p>
+              <ShimmerProjectRows count={4} label={labels.loading} />
             ) : pageItems.length > 0 ? (
               <ul className="space-y-2">
                 {pageItems.map((project) => {

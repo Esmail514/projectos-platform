@@ -11,6 +11,7 @@ import {
   isPermissionOverrides,
   isUserRole,
   requireUser,
+  revokeCachedSessions,
 } from "@/lib/auth";
 
 type Context = { params: Promise<{ id: string }> };
@@ -55,21 +56,38 @@ export async function PATCH(req: NextRequest, { params }: Context) {
 
     const passwordHash = password === undefined ? undefined : await hashPassword(password);
     const apiKey = resetApiKey ? generateApiKey() : undefined;
-    const response = await prisma.$transaction(async (transaction) => {
+    const result = await prisma.$transaction(async (transaction) => {
       const current = await transaction.user.findUnique({ where: { id } });
-      if (!current) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+      if (!current) {
+        return {
+          invalidated: false,
+          deletedTokens: [] as string[],
+          response: NextResponse.json({ success: false, error: "User not found" }, { status: 404 }),
+        };
+      }
       if (current.role !== target.role || current.permissions !== target.permissions) {
-        return NextResponse.json({ success: false, error: "The user changed. Reload and try again" }, { status: 409 });
+        return {
+          invalidated: false,
+          deletedTokens: [] as string[],
+          response: NextResponse.json(
+            { success: false, error: "The user changed. Reload and try again" },
+            { status: 409 },
+          ),
+        };
       }
       if (current.role === "SUPER_ADMIN" && current.isActive && (nextRole !== "SUPER_ADMIN" || isActive === false)) {
         const otherAdmins = await transaction.user.count({
           where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } },
         });
         if (!otherAdmins) {
-          return NextResponse.json(
-            { success: false, error: "At least one active Super Admin is required" },
-            { status: 409 },
-          );
+          return {
+            invalidated: false,
+            deletedTokens: [] as string[],
+            response: NextResponse.json(
+              { success: false, error: "At least one active Super Admin is required" },
+              { status: 409 },
+            ),
+          };
         }
       }
 
@@ -85,7 +103,15 @@ export async function PATCH(req: NextRequest, { params }: Context) {
           apiKey: apiKey ? digest(apiKey) : undefined,
         },
       });
-      if (passwordHash || isActive === false) await transaction.session.deleteMany({ where: { userId: id } });
+      let deletedTokens: string[] = [];
+      if (passwordHash || isActive === false) {
+        const existingSessions = await transaction.session.findMany({
+          where: { userId: id },
+          select: { token: true },
+        });
+        deletedTokens = existingSessions.map((session) => session.token);
+        await transaction.session.deleteMany({ where: { userId: id } });
+      }
       await transaction.auditLog.create({
         data: {
           action: "USER_UPDATE",
@@ -93,22 +119,29 @@ export async function PATCH(req: NextRequest, { params }: Context) {
           details: JSON.stringify({ actorId: auth.user.id, fields: Object.keys(patch) }),
         },
       });
-      return NextResponse.json({
-        success: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          isActive: user.isActive,
-          apiKey,
-          permissions: getUserPermissions(user),
-          permissionOverrides: getPermissionOverrides(user.permissions),
-        },
-      });
+      return {
+        invalidated: true,
+        deletedTokens,
+        response: NextResponse.json({
+          success: true,
+          user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            isActive: user.isActive,
+            apiKey,
+            permissions: getUserPermissions(user),
+            permissionOverrides: getPermissionOverrides(user.permissions),
+          },
+        }),
+      };
     });
-    await invalidateUserCache(id);
-    return response;
+    if (result.invalidated) {
+      await revokeCachedSessions(result.deletedTokens);
+      await invalidateUserCache(id);
+    }
+    return result.response;
   } catch (error) {
     if (error instanceof SyntaxError) {
       return NextResponse.json({ success: false, error: "Invalid JSON" }, { status: 400 });
@@ -127,34 +160,59 @@ export async function DELETE(req: NextRequest, { params }: Context) {
       return NextResponse.json({ success: false, error: "You cannot delete your own account" }, { status: 400 });
     }
 
-    const response = await prisma.$transaction(async (transaction) => {
+    const result = await prisma.$transaction(async (transaction) => {
       const target = await transaction.user.findUnique({ where: { id } });
-      if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+      if (!target) {
+        return {
+          invalidated: false,
+          deletedTokens: [] as string[],
+          response: NextResponse.json({ success: false, error: "User not found" }, { status: 404 }),
+        };
+      }
       if (!canManageUser(auth.user, target)) {
-        return NextResponse.json(
-          { success: false, error: "You cannot manage this role or permissions" },
-          { status: 403 },
-        );
+        return {
+          invalidated: false,
+          deletedTokens: [] as string[],
+          response: NextResponse.json(
+            { success: false, error: "You cannot manage this role or permissions" },
+            { status: 403 },
+          ),
+        };
       }
       if (target.role === "SUPER_ADMIN" && target.isActive) {
         const otherAdmins = await transaction.user.count({
           where: { role: "SUPER_ADMIN", isActive: true, id: { not: id } },
         });
         if (!otherAdmins) {
-          return NextResponse.json(
-            { success: false, error: "At least one active Super Admin is required" },
-            { status: 409 },
-          );
+          return {
+            invalidated: false,
+            deletedTokens: [] as string[],
+            response: NextResponse.json(
+              { success: false, error: "At least one active Super Admin is required" },
+              { status: 409 },
+            ),
+          };
         }
       }
+      const existingSessions = await transaction.session.findMany({
+        where: { userId: id },
+        select: { token: true },
+      });
       await transaction.user.delete({ where: { id } });
       await transaction.auditLog.create({
         data: { action: "USER_DELETE", target: target.email, details: JSON.stringify({ actorId: auth.user.id }) },
       });
-      return NextResponse.json({ success: true, id });
+      return {
+        invalidated: true,
+        deletedTokens: existingSessions.map((session) => session.token),
+        response: NextResponse.json({ success: true, id }),
+      };
     });
-    await invalidateUserCache(id);
-    return response;
+    if (result.invalidated) {
+      await revokeCachedSessions(result.deletedTokens);
+      await invalidateUserCache(id);
+    }
+    return result.response;
   } catch {
     return NextResponse.json({ success: false, error: "Could not delete the user" }, { status: 500 });
   }

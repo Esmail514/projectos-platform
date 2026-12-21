@@ -3,6 +3,7 @@
 import NextImage from "next/image";
 import { Image, Upload } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import type { Language } from "@/lib/i18n";
 import type { Project } from "@/types";
 
@@ -136,15 +137,24 @@ export function ProjectImages({
           </button>
         </div>
       )}
-      {!loadError && (!images || !images.length) && (
+      {!loadError && !images && (
+        <ShimmerStatus
+          label={ar ? "جارٍ تحميل الصور…" : "Loading images…"}
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          {Array.from({ length: 3 }, (_, idx) => (
+            <div key={idx} className="overflow-hidden rounded-xl border border-cyber-border bg-cyber-card">
+              <ShimmerBlock className="aspect-[4/3] w-full rounded-none" />
+              <div className="px-4 py-3">
+                <ShimmerBlock className="h-4 w-32" />
+              </div>
+            </div>
+          ))}
+        </ShimmerStatus>
+      )}
+      {!loadError && images && !images.length && (
         <p role="status" className="rounded-xl border border-cyber-border p-4 text-slate-300">
-          {images
-            ? ar
-              ? "لا توجد صور في هذا المشروع."
-              : "This project has no images."
-            : ar
-              ? "جارٍ تحميل الصور…"
-              : "Loading images…"}
+          {ar ? "لا توجد صور في هذا المشروع." : "This project has no images."}
         </p>
       )}
       {images && images.length > 0 && (

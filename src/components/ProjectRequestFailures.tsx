@@ -1,5 +1,6 @@
 "use client";
 
+import { ShimmerBlock, ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import { useMonitoringPoll } from "@/lib/use-monitoring-poll";
 import type { Language } from "@/lib/i18n";
 
@@ -76,7 +77,20 @@ export function ProjectRequestFailures({ lang, projectId }: { lang: Language; pr
             </tbody>
           </table>
         </div>
-      ) : errorStatus === null && <p role="status" className="rounded-lg bg-cyber-dark/70 p-3 text-sm text-slate-300">{loading && !data ? copy.loading : copy.empty}</p>}
+      ) : errorStatus === null && (loading && !data ? (
+        <ShimmerStatus label={copy.loading} className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <ShimmerBlock className="h-20 w-full rounded-lg" />
+            <ShimmerBlock className="h-20 w-full rounded-lg" />
+            <ShimmerBlock className="h-20 w-full rounded-lg" />
+          </div>
+          <ShimmerTableRows columns={5} rows={4} />
+        </ShimmerStatus>
+      ) : (
+        <p role="status" className="rounded-lg bg-cyber-dark/70 p-3 text-sm text-slate-300">
+          {copy.empty}
+        </p>
+      ))}
     </section>
   );
 }

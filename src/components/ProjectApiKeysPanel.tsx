@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, Eye, EyeOff, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import { type Language } from "@/lib/i18n";
 import type { Project, ProjectApiKeyItem } from "@/types";
 
@@ -265,9 +266,21 @@ export function ProjectApiKeysPanel({ lang, project, canManage }: Props) {
         </p>
       )}
       {loading ? (
-        <p role="status" className="p-4 text-sm text-slate-300">
-          {labels.loading}
-        </p>
+        <ShimmerStatus label={labels.loading} className="space-y-3">
+          {Array.from({ length: 2 }, (_, idx) => (
+            <div key={idx} className="space-y-3 rounded-xl border border-cyber-border bg-cyber-dark p-4">
+              <div className="flex items-center justify-between gap-2">
+                <ShimmerBlock className="h-4 w-40" />
+                <ShimmerBlock className="h-5 w-14 rounded-full" />
+              </div>
+              <ShimmerBlock className="h-10 w-full rounded-lg" />
+              <div className="flex gap-2">
+                <ShimmerBlock className="h-8 w-24 rounded-lg" />
+                <ShimmerBlock className="h-8 w-24 rounded-lg" />
+              </div>
+            </div>
+          ))}
+        </ShimmerStatus>
       ) : loadError ? (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-500/30 p-4 text-sm text-rose-200">
           <p role="alert">{labels.loadError}</p>

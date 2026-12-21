@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { DataTools } from "./DataTools";
 import { Modal } from "@/components/Modal";
+import { ShimmerTableRows } from "@/components/Shimmer";
 import { type Language, translations } from "@/lib/i18n";
 import type { Project, TableSchema, User } from "@/types";
 
@@ -468,13 +469,26 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
                   )}
                 </tr>
               ))
+            ) : loading ? (
+              <>
+                <tr className="sr-only">
+                  <td colSpan={table.columns.length + (canWrite || canDelete ? 2 : 1)}>
+                    <span role="status">{labels.loading}</span>
+                  </td>
+                </tr>
+                <ShimmerTableRows
+                  asTableBody
+                  columns={table.columns.length + (canWrite || canDelete ? 2 : 1)}
+                  rows={5}
+                />
+              </>
             ) : (
               <tr>
                 <td
                   colSpan={table.columns.length + (canWrite || canDelete ? 2 : 1)}
                   className="p-6 text-center text-slate-300"
                 >
-                  {loading ? <span role="status">{labels.loading}</span> : loadError === null ? labels.noRows : "–"}
+                  {loadError === null ? labels.noRows : "–"}
                 </td>
               </tr>
             )}

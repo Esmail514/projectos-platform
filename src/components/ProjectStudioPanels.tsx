@@ -22,6 +22,7 @@ import {
 import { DocumentationContent } from "@/components/APIDocumentationModal";
 import { ProjectApiKeysPanel } from "@/components/ProjectApiKeysPanel";
 import { ProjectEmail } from "@/components/ProjectEmail";
+import { ShimmerBlock, ShimmerStatus } from "@/components/Shimmer";
 import { AppAccounts } from "@/components/studio/ProjectAdmin";
 
 import { type Language } from "@/lib/i18n";
@@ -153,9 +154,11 @@ export function ProjectDatabaseView({
               {ar ? "تعذّر قراءة جداول PostgreSQL." : "Could not inspect PostgreSQL tables."}
             </p>
           ) : !nativeTables ? (
-            <p className="text-sm text-slate-400">
-              {ar ? "جارٍ فحص مخطط PostgreSQL…" : "Inspecting PostgreSQL schema…"}
-            </p>
+            <ShimmerStatus label={ar ? "جارٍ فحص مخطط PostgreSQL…" : "Inspecting PostgreSQL schema…"} className="space-y-2">
+              <ShimmerBlock className="h-11 w-full rounded-lg" />
+              <ShimmerBlock className="h-11 w-full rounded-lg" />
+              <ShimmerBlock className="h-11 w-full rounded-lg" />
+            </ShimmerStatus>
           ) : nativeTables.length === 0 ? (
             <p className="rounded-lg border border-dashed border-cyber-border p-4 text-sm text-slate-400">
               {ar
@@ -205,7 +208,7 @@ export function ProjectAuthenticationView({
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <KeyRound className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "حسابات التطبيق" : "App authentication"}
+          {ar ? "مستخدمو التطبيق" : "App Users"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -244,7 +247,7 @@ export function ProjectFunctionsView({ lang, project }: { lang: Language; projec
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Webhook className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "واجهات REST" : "REST endpoints"}
+          {ar ? "توثيق واجهات API" : "REST API Docs"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -273,10 +276,9 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
       <header>
         <div className="flex items-center gap-2.5">
           <Hexagon className="size-6 text-emerald-400" aria-hidden="true" />
-          <h1 className="text-2xl font-bold text-white">{ar ? "الموارد والأداء (Compute)" : "Compute & Sandbox"}</h1>
-          <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-            {ar ? "جديد" : "NEW"}
-          </span>
+          <h1 className="text-2xl font-bold text-white">
+            {ar ? "أداء الخادم وحدود SQL" : "Server Resources & Limits"}
+          </h1>
         </div>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -311,8 +313,17 @@ export function ProjectComputeView({ lang, project }: { lang: Language; project:
               <span>{label}</span>
               <Icon className="size-4 text-emerald-400" aria-hidden="true" />
             </div>
-            <p className="mt-3 text-2xl font-bold text-white">{value}</p>
-            <p className="mt-1 truncate text-xs text-slate-400">{sub}</p>
+            {!vitals && label !== (ar ? "محرّك البيانات المعزول" : "PostgreSQL Engine") ? (
+              <div className="mt-3 space-y-2">
+                <ShimmerBlock className="h-7 w-20" />
+                <ShimmerBlock className="h-3.5 w-36" />
+              </div>
+            ) : (
+              <>
+                <p className="mt-3 text-2xl font-bold text-white">{value}</p>
+                <p className="mt-1 truncate text-xs text-slate-400">{sub}</p>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -340,7 +351,7 @@ export function ProjectRealtimeView({
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Radio className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "التحديثات اللحظية والبريد (Realtime & Messaging)" : "Realtime Telemetry & Email"}
+          {ar ? "البريد وحركة الطلبات" : "Email & Live Traffic"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -488,7 +499,7 @@ export function ProjectAdvisorsView({ lang, project }: { lang: Language; project
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Lightbulb className="size-6 text-amber-400" aria-hidden="true" />
-          {ar ? "المستشار الأمني والتنبيهات (Advisors)" : "Security & Performance Advisors"}
+          {ar ? "فحص جاهزية المشروع" : "Project Readiness Check"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -549,7 +560,7 @@ export function ProjectIntegrationsView({
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Blocks className="size-6 text-emerald-400" aria-hidden="true" />
-          {ar ? "التكاملات والربط" : "Integrations & Webhooks"}
+          {ar ? "التنبيهات والتكاملات" : "Alerts & Email Setup"}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           {ar
@@ -629,7 +640,7 @@ export function ProjectSettingsView({
     <section className="mx-auto max-w-6xl min-w-0 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-white">{ar ? "إعدادات المشروع" : "Project Settings"}</h1>
+          <h1 className="text-2xl font-bold text-white">{ar ? "الإعدادات ومفاتيح API" : "Settings & API Keys"}</h1>
           <p className="mt-1 text-sm text-slate-400">
             <bdi>{project.name}</bdi> · <code className="font-mono text-sky-300">{project.slug}</code>
           </p>

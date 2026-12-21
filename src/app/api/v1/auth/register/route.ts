@@ -7,6 +7,8 @@ import {
   generateApiKey,
   getUserPermissions,
   isSelfSignupEnabled,
+  SESSION_COOKIE_NAME,
+  sessionCookieOptions,
 } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
@@ -62,7 +64,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const session = await createSession(user.id);
+    const session = await createSession(user.id, req.headers.get("user-agent") ?? undefined);
     const permissions = getUserPermissions(user);
 
     const response = NextResponse.json(
@@ -78,18 +80,10 @@ export async function POST(req: NextRequest) {
         },
         token: session.token,
       },
-      { status: 201 },
+      { status: 201, headers: { "Cache-Control": "private, no-store" } },
     );
 
-    response.cookies.set("projectos_session", session.token, {
-      httpOnly: true,
-      secure:
-        process.env.NODE_ENV === "production" &&
-        process.env.PROJECTOS_COOKIE_SECURE !== "false",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 30 * 24 * 60 * 60,
-    });
+    response.cookies.set(SESSION_COOKIE_NAME, session.token, sessionCookieOptions());
 
     return response;
   } catch {
