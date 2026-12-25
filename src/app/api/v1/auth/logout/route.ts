@@ -7,8 +7,11 @@ import {
   sessionCookieOptions,
 } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { enforceRateLimit, getClientIp } from "@/lib/security";
 
 export async function POST(req: NextRequest) {
+  const limited = await enforceRateLimit(`logout:${getClientIp(req)}`, 60, 60_000);
+  if (limited) return limited;
   try {
     const tokens = [getBearerToken(req), req.cookies.get(SESSION_COOKIE_NAME)?.value].filter((value): value is string =>
       Boolean(value),

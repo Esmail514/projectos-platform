@@ -1,8 +1,8 @@
-import { digest, seal } from "./vault";
+import { digest, keyedDigest, seal } from "./vault";
 import crypto from "crypto";
-import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "./db";
+import { safeEqual } from "./security";
 import {
   API_KEYS_CACHE_VERSION,
   cacheDelete,
@@ -64,7 +64,25 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, Record<Permission, boole
   },
 };
 
-const scrypt = promisify(crypto.scrypt);
+const SCRYPT_N = 32_768;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_KEYLEN = 64;
+const SCRYPT_MAXMEM = 64 * 1024 * 1024;
+const DUMMY_SALT = "00000000000000000000000000000000";
+
+function scryptAsync(
+  password: string,
+  salt: string,
+  keylen: number,
+  options?: crypto.ScryptOptions,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const callback = (err: Error | null, derived: Buffer) => (err ? reject(err) : resolve(derived));
+    if (options) crypto.scrypt(password, salt, keylen, options, callback);
+    else crypto.scrypt(password, salt, keylen, callback);
+  });
+}
 
 export function isUserRole(role: unknown): role is UserRole {
   return typeof role === "string" && Object.hasOwn(ROLE_DEFAULT_PERMISSIONS, role);
@@ -82,46 +100,97 @@ export function isSelfSignupEnabled() {
   return process.env.PROJECTOS_ALLOW_SELF_SIGNUP === "true";
 }
 
-// Password Hashing via Node.js crypto scrypt
+// Hardened Password Hashing via Node.js crypto scrypt (N=32768, r=8, p=1)
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derivedKey = (await scrypt(password, salt, 64)) as Buffer;
-  return `${salt}:${derivedKey.toString("hex")}`;
+  const derivedKey = await scryptAsync(password, salt, SCRYPT_KEYLEN, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+    maxmem: SCRYPT_MAXMEM,
+  });
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt}$${derivedKey.toString("hex")}`;
 }
 
-export async function verifyPassword(password: string, combinedHash: string): Promise<boolean> {
+export async function verifyPasswordDetailed(
+  password: string,
+  combinedHash: string,
+): Promise<{ valid: boolean; needsUpgrade: boolean }> {
   try {
+    if (combinedHash.startsWith("scrypt$")) {
+      const parts = combinedHash.split("$");
+      if (parts.length !== 6) return { valid: false, needsUpgrade: false };
+      const [, rawN, rawR, rawP, salt, key] = parts;
+      const N = Number(rawN);
+      const r = Number(rawR);
+      const p = Number(rawP);
+      if (!salt || !key || !Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N < 16384 || N > 131072) {
+        return { valid: false, needsUpgrade: false };
+      }
+      const keyBuffer = Buffer.from(key, "hex");
+      const derivedKey = await scryptAsync(password, salt, keyBuffer.length, { N, r, p, maxmem: SCRYPT_MAXMEM });
+      const valid = keyBuffer.length === derivedKey.length && crypto.timingSafeEqual(keyBuffer, derivedKey);
+      return { valid, needsUpgrade: valid && (N < SCRYPT_N || r < SCRYPT_R || p < SCRYPT_P) };
+    }
+
+    // Legacy salt:hex format (auto-upgraded on successful login)
     const [salt, key] = combinedHash.split(":");
-    if (!salt || !key) return false;
+    if (!salt || !key) return { valid: false, needsUpgrade: false };
     const keyBuffer = Buffer.from(key, "hex");
-    const derivedKey = (await scrypt(password, salt, 64)) as Buffer;
-    return crypto.timingSafeEqual(keyBuffer, derivedKey);
+    const derivedKey = await scryptAsync(password, salt, keyBuffer.length);
+    const valid = keyBuffer.length === derivedKey.length && crypto.timingSafeEqual(keyBuffer, derivedKey);
+    return { valid, needsUpgrade: valid };
   } catch {
-    return false;
+    return { valid: false, needsUpgrade: false };
   }
 }
 
-// Generate Secure API Key
+export async function verifyPassword(password: string, combinedHash: string): Promise<boolean> {
+  return (await verifyPasswordDetailed(password, combinedHash)).valid;
+}
+
+/** Constant-time dummy work when an account is missing/inactive to thwart user enumeration. */
+export async function verifyDummyPassword(password: string): Promise<void> {
+  await scryptAsync(password, DUMMY_SALT, SCRYPT_KEYLEN, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+    maxmem: SCRYPT_MAXMEM,
+  }).catch(() => {});
+}
+
+// Generate Fortress 256-bit CSPRNG API Key
 export function generateApiKey(): string {
-  return `pos_${crypto.randomBytes(24).toString("hex")}`;
+  return `pos_${crypto.randomBytes(32).toString("base64url")}`;
+}
+
+export function hashUserApiKey(rawKey: string): string {
+  return keyedDigest(rawKey, "user-api-key");
 }
 
 export type ProjectApiKeyType = "publishable" | "secret";
 
+/** Keyed HMAC-SHA256 hash protects stored API key hashes even if the database leaks. */
 export function hashProjectApiKey(rawKey: string): string {
+  return keyedDigest(rawKey, "project-api-key");
+}
+
+/** Legacy plain SHA-256 hash retained only to keep pre-existing production keys working seamlessly. */
+export function hashLegacyProjectApiKey(rawKey: string): string {
   return crypto.createHash("sha256").update(rawKey).digest("hex");
 }
 
 export function createProjectApiKeyMaterial(keyType: ProjectApiKeyType) {
   const keyPrefix = keyType === "publishable" ? "pos_pk_" : "pos_sk_";
-  const rawKey = `${keyPrefix}${crypto.randomBytes(24).toString("hex")}`;
+  const rawKey = `${keyPrefix}${crypto.randomBytes(32).toString("base64url")}`;
+  const keyHash = hashProjectApiKey(rawKey);
   return {
     rawKey,
-    keyHash: hashProjectApiKey(rawKey),
+    keyHash,
     keyPrefix,
     keyPreview: `${rawKey.slice(0, 12)}••••${rawKey.slice(-4)}`,
     publicKey: keyType === "publishable" ? rawKey : null,
-    encryptedSecret: keyType === "secret" ? seal(rawKey, "project-api-key:" + hashProjectApiKey(rawKey)) : null,
+    encryptedSecret: keyType === "secret" ? seal(rawKey, "project-api-key:" + keyHash) : null,
   };
 }
 
@@ -156,9 +225,16 @@ function getProjectKeyPermissions(keyType: string): Record<Permission, boolean> 
   };
 }
 
-// Session Cookie & Creation
+// Session Cookie & Bounded Lifetimes (Idle Timeout + Hard Absolute Cap + Max Concurrent Sessions)
 export const SESSION_COOKIE_NAME = "projectos_session";
-export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+const configuredMaxHours = Number(process.env.PROJECTOS_SESSION_MAX_HOURS ?? "168");
+export const SESSION_MAX_AGE_SECONDS =
+  Math.max(1, Math.min(720, Number.isFinite(configuredMaxHours) ? configuredMaxHours : 168)) * 60 * 60; // default 7 days
+const configuredIdleMinutes = Number(process.env.PROJECTOS_SESSION_IDLE_MINUTES ?? "720");
+export const SESSION_IDLE_TIMEOUT_MS =
+  Math.max(15, Math.min(10_080, Number.isFinite(configuredIdleMinutes) ? configuredIdleMinutes : 720)) * 60 * 1000; // default 12 hours
+const MAX_ACTIVE_SESSIONS_PER_USER = 10;
+const SESSION_TOUCH_TTL_MS = 5 * 60_000;
 const SESSION_REVOKED_TTL_MS = 15_000;
 
 export function sessionCookieOptions(maxAge = SESSION_MAX_AGE_SECONDS) {
@@ -182,21 +258,37 @@ export async function revokeCachedSessions(tokenHashes: string[]): Promise<void>
 }
 
 export async function createSession(userId: string, device?: string) {
-  const token = crypto.randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000); // 30 days
+  const token = crypto.randomBytes(32).toString("base64url"); // 256-bit CSPRNG
+  const now = Date.now();
+  const expiresAt = new Date(now + Math.min(SESSION_IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SECONDS * 1000));
   const normalizedDevice = device?.trim().slice(0, 240) || null;
 
-  await prisma.session.create({
-    data: {
-      userId,
-      token: digest(token),
-      device: normalizedDevice,
-      expiresAt,
-    },
-    select: { token: true },
+  const evictedHashes = await prisma.$transaction(async (tx) => {
+    await tx.session.create({
+      data: {
+        userId,
+        token: digest(token),
+        device: normalizedDevice,
+        expiresAt,
+      },
+      select: { token: true },
+    });
+    const active = await tx.session.findMany({
+      where: { userId, expiresAt: { gt: new Date(now) } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, token: true },
+    });
+    if (active.length <= MAX_ACTIVE_SESSIONS_PER_USER) return [] as string[];
+    const overflow = active.slice(MAX_ACTIVE_SESSIONS_PER_USER);
+    await tx.session.deleteMany({ where: { id: { in: overflow.map((s) => s.id) } } });
+    return overflow.map((s) => s.token);
   });
 
-  return { token };
+  if (evictedHashes.length) {
+    await revokeCachedSessions(evictedHashes);
+  }
+
+  return { token, expiresAt };
 }
 
 // Get User Permissions (combines role defaults + custom overrides)
@@ -278,14 +370,16 @@ function cachedSessionHit(cached: CachedAuthUser, version: number): AuthResult |
 }
 
 async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise<AuthResult> {
-  if (!projectId) return anonymous();
+  if (!projectId || rawKey.length > 200) return anonymous();
   const keyHash = hashProjectApiKey(rawKey);
+  const legacyHash = hashLegacyProjectApiKey(rawKey);
   const version = await cacheVersion(API_KEYS_CACHE_VERSION);
   const cacheId = cacheKey("auth", "project-key", version, keyHash);
   type ProjectKeyRecord = {
     id: string;
     projectId: string;
     name: string;
+    keyHash: string;
     keyType: string;
     allowedTables: string | null;
     isActive: boolean;
@@ -297,14 +391,20 @@ async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise
 
   let record = await cacheGet<ProjectKeyRecord | null>(cacheId);
   if (record === undefined) {
-    record = await prisma.projectApiKey.findUnique({
-      where: { keyHash },
-      include: { project: { select: { id: true, status: true } } },
-    });
+    record =
+      (await prisma.projectApiKey.findUnique({
+        where: { keyHash },
+        include: { project: { select: { id: true, status: true } } },
+      })) ??
+      (await prisma.projectApiKey.findUnique({
+        where: { keyHash: legacyHash },
+        include: { project: { select: { id: true, status: true } } },
+      }));
     await cacheSet(cacheId, record, record ? PROJECT_API_KEY_CACHE_TTL_MS : PROJECT_API_KEY_MISS_TTL_MS);
   }
   if (
     !record ||
+    (!safeEqual(record.keyHash, keyHash) && !safeEqual(record.keyHash, legacyHash)) ||
     !record.isActive ||
     record.projectId !== projectId ||
     record.project.status !== "active" ||
@@ -342,14 +442,18 @@ async function resolveProjectApiKey(rawKey: string, projectId?: string): Promise
 }
 
 async function resolveUserApiKey(rawKey: string): Promise<AuthResult> {
-  const hash = digest(rawKey);
-  const cacheId = cacheKey("auth", "user-key", hash);
+  if (rawKey.length > 200) return anonymous();
+  const hmacHash = hashUserApiKey(rawKey);
+  const legacyHash = digest(rawKey);
+  const cacheId = cacheKey("auth", "user-key", hmacHash);
   const cached = await cacheGet<CachedAuthUser>(cacheId);
   if (cached) {
     const hit = cachedSessionHit(cached, await cacheVersion(userCacheVersion(cached.user.id)));
     if (hit) return hit;
   }
-  const user = await prisma.user.findUnique({ where: { apiKey: hash, isActive: true }, select: publicUserSelect });
+  const user =
+    (await prisma.user.findUnique({ where: { apiKey: hmacHash, isActive: true }, select: publicUserSelect })) ??
+    (await prisma.user.findUnique({ where: { apiKey: legacyHash, isActive: true }, select: publicUserSelect }));
   if (!user) {
     await cacheDelete(cacheId);
     return anonymous();
@@ -359,7 +463,20 @@ async function resolveUserApiKey(rawKey: string): Promise<AuthResult> {
   return { user: user as unknown as User, permissions: getUserPermissions(user) };
 }
 
+async function touchSessionSlidingExpiry(hash: string, createdAt: Date, currentExpiresAt: Date) {
+  const now = Date.now();
+  const absoluteMax = createdAt.getTime() + SESSION_MAX_AGE_SECONDS * 1000;
+  const nextExpiry = new Date(Math.min(now + SESSION_IDLE_TIMEOUT_MS, absoluteMax));
+  if (nextExpiry.getTime() <= currentExpiresAt.getTime() + 60_000) return;
+  if (await cacheSetIfAbsent(cacheKey("auth", "session-touch", hash), "1", SESSION_TOUCH_TTL_MS)) {
+    void prisma.session
+      .updateMany({ where: { token: hash, expiresAt: { gt: new Date(now) } }, data: { expiresAt: nextExpiry } })
+      .catch(() => {});
+  }
+}
+
 async function resolveSession(token: string): Promise<AuthResult> {
+  if (token.length > 256) return anonymous();
   const hash = digest(token);
   const cacheId = sessionCacheId(hash);
   const cached = await cacheGet<CachedAuthUser>(cacheId);
@@ -371,14 +488,18 @@ async function resolveSession(token: string): Promise<AuthResult> {
     where: { token: hash },
     include: { user: { select: publicUserSelect } },
   });
-  if (!session || session.expiresAt <= new Date() || !session.user.isActive) {
+  const now = Date.now();
+  const absoluteMax = session ? session.createdAt.getTime() + SESSION_MAX_AGE_SECONDS * 1000 : 0;
+  if (!session || session.expiresAt.getTime() <= now || absoluteMax <= now || !session.user.isActive) {
     await cacheDelete(cacheId);
     return anonymous();
   }
+  await touchSessionSlidingExpiry(hash, session.createdAt, session.expiresAt);
+  const effectiveExpiry = new Date(Math.min(now + SESSION_IDLE_TIMEOUT_MS, absoluteMax));
   const version = await cacheVersion(userCacheVersion(session.user.id));
-  const ttl = Math.min(SESSION_CACHE_TTL_MS, session.expiresAt.getTime() - Date.now());
+  const ttl = Math.min(SESSION_CACHE_TTL_MS, effectiveExpiry.getTime() - now);
   if (ttl > 0 && !(await cacheGet<string>(sessionRevokedCacheId(hash)))) {
-    await cacheSet(cacheId, { user: session.user, expiresAt: session.expiresAt, version }, ttl);
+    await cacheSet(cacheId, { user: session.user, expiresAt: effectiveExpiry, version }, ttl);
   }
   return { user: session.user as unknown as User, permissions: getUserPermissions(session.user) };
 }

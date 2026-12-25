@@ -1,9 +1,13 @@
-import { createCipheriv, createDecipheriv, randomBytes, createHash } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 export function digest(value: string) {
   return "sha256:" + createHash("sha256").update(value).digest("hex");
+}
+
+export function keyedDigest(value: string, context = "api-key") {
+  return "hmac256:" + createHmac("sha256", key()).update(`${context}:${value}`).digest("hex");
 }
 function key() {
   const configured = process.env.PROJECTOS_MASTER_KEY;

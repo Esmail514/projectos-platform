@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { bumpCacheVersion, cacheKey, cacheRemember, cacheVersion, schemaCacheVersion } from "./cache";
+import { TooManyConcurrentError, withConcurrencyLimit } from "./security";
 
 export type NativeTableColumn = {
   name: string;
@@ -34,9 +35,11 @@ export class ProjectDatabaseError extends Error {
   }
 }
 
-const MAX_STATEMENTS = 20;
+const MAX_STATEMENTS = 15;
 const MAX_ROWS = 100;
-const STATEMENT_TIMEOUT_MS = 6000;
+const STATEMENT_TIMEOUT_MS = 5000;
+const MAX_CONCURRENT_PER_PROJECT = 3;
+const MAX_CONCURRENT_GLOBAL = 8;
 const IMAGE_TABLE = "__projectos_images";
 
 declare global {
@@ -59,9 +62,11 @@ function dataPool() {
       url,
       pool: new Pool({
         connectionString: url,
-        max: 8,
+        max: 12,
         connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 30000,
+        statement_timeout: 10000,
+        query_timeout: 12000,
         application_name: "projectos-project-database",
       }),
     };
@@ -250,28 +255,93 @@ const forbiddenFirst = new Set([
   "LOAD",
   "GRANT",
   "REVOKE",
+  "DO",
+  "CALL",
+  "EXECUTE",
+  "PREPARE",
+  "DEALLOCATE",
+  "LOCK",
+  "SECURITY",
 ]);
 const forbiddenSecond: Record<string, Set<string>> = {
-  CREATE: new Set(["ROLE", "USER", "DATABASE", "TABLESPACE", "EXTENSION", "SCHEMA", "PUBLICATION", "SUBSCRIPTION"]),
-  ALTER: new Set(["ROLE", "USER", "DATABASE", "SYSTEM", "TABLESPACE"]),
-  DROP: new Set(["ROLE", "USER", "DATABASE", "TABLESPACE", "EXTENSION", "SCHEMA", "OWNED", "PUBLICATION", "SUBSCRIPTION"]),
+  CREATE: new Set([
+    "ROLE",
+    "USER",
+    "DATABASE",
+    "TABLESPACE",
+    "EXTENSION",
+    "SCHEMA",
+    "PUBLICATION",
+    "SUBSCRIPTION",
+    "FUNCTION",
+    "PROCEDURE",
+    "TRIGGER",
+    "EVENT",
+    "SERVER",
+    "FOREIGN",
+  ]),
+  ALTER: new Set(["ROLE", "USER", "DATABASE", "SYSTEM", "TABLESPACE", "FUNCTION", "PROCEDURE", "SERVER", "FOREIGN"]),
+  DROP: new Set([
+    "ROLE",
+    "USER",
+    "DATABASE",
+    "TABLESPACE",
+    "EXTENSION",
+    "SCHEMA",
+    "OWNED",
+    "PUBLICATION",
+    "SUBSCRIPTION",
+    "FUNCTION",
+    "PROCEDURE",
+    "TRIGGER",
+    "EVENT",
+    "SERVER",
+    "FOREIGN",
+  ]),
 };
 
-function assertAllowed(statement: string) {
+function stripLiteralsAndComments(sql: string) {
+  return sql
+    .replace(/--[^\n]*/g, " ")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)?\$[\s\S]*?\$\1?\$/g, " '' ")
+    .replace(/'(?:''|[^'])*'/g, " '' ");
+}
+
+const DANGEROUS_SQL_RE =
+  /\b(pg_sleep|pg_sleep_for|pg_sleep_until|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|pg_execute_server_program|lo_import|lo_export|lo_create|lo_unlink|dblink|dblink_exec|dblink_connect|set_config|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_advisory_lock|pg_advisory_xact_lock|query_to_xml|table_to_xml|schema_to_xml|database_to_xml|pg_shadow|pg_authid|pg_stat_activity)\b/i;
+
+export function assertAllowed(statement: string) {
   const [first, second] = leadingWords(statement);
   if (forbiddenFirst.has(first) || (second && forbiddenSecond[first]?.has(second)))
     throw new ProjectDatabaseError(
       second
         ? `${first} ${second} is not available in the project SQL editor. Each run is committed atomically.`
         : `${first} is not available in the project SQL editor. Each run is committed atomically.`,
+      403,
     );
+  const scrubbed = stripLiteralsAndComments(statement);
+  const match = DANGEROUS_SQL_RE.exec(scrubbed);
+  if (match) {
+    throw new ProjectDatabaseError(
+      `Function or system object "${match[1]}" is blocked for database security.`,
+      403,
+    );
+  }
+  const largeSeries = /generate_series\s*\([^,]+,\s*(\d{6,})/i.exec(scrubbed);
+  if (largeSeries && Number(largeSeries[1]) >= 100_000) {
+    throw new ProjectDatabaseError("generate_series exceeds the maximum allowed range (100,000).", 400);
+  }
 }
 
 function pgError(error: unknown): ProjectDatabaseError {
   if (error instanceof ProjectDatabaseError) return error;
+  if (error instanceof TooManyConcurrentError) return new ProjectDatabaseError(error.message, 429);
   const code = (error as { code?: string })?.code;
-  const message = ((error as Error)?.message || "Database operation failed").slice(0, 500);
   if (code === "57014") return new ProjectDatabaseError("Database execution timed out.", 504);
+  if (code === "53100") return new ProjectDatabaseError("Query exceeded temporary disk limit.", 400);
+  if (code === "53200") return new ProjectDatabaseError("Query exceeded memory limit.", 400);
+  if (code === "53300") return new ProjectDatabaseError("Database is busy. Try again shortly.", 503);
   if (code === "42501") return new ProjectDatabaseError("Permission denied.", 403);
   if (code === "23505") return new ProjectDatabaseError("A unique value already exists.", 409);
   if (code === "23503") return new ProjectDatabaseError("A referenced record does not exist.", 409);
@@ -279,13 +349,13 @@ function pgError(error: unknown): ProjectDatabaseError {
   if (code === "42703") return new ProjectDatabaseError("Column not found.", 400);
   if (code === "42P07") return new ProjectDatabaseError("Table already exists.", 409);
   if (code === "42701") return new ProjectDatabaseError("Column already exists.", 409);
-  if (code === "42601") return new ProjectDatabaseError("Invalid SQL syntax: " + message, 400);
+  if (code === "42601") return new ProjectDatabaseError("Invalid SQL syntax.", 400);
   if (code === "22P02") return new ProjectDatabaseError("Invalid value type.", 400);
   if (code === "23502") return new ProjectDatabaseError("A required value is missing.", 400);
   if (code === "23514") return new ProjectDatabaseError("A value violates a check constraint.", 400);
   if (code === "40001" || code === "40P01")
     return new ProjectDatabaseError("Conflicting update. Try again.", 409);
-  return new ProjectDatabaseError(message, 400);
+  return new ProjectDatabaseError("Database operation failed.", 400);
 }
 
 const initialized = new Map<string, Promise<void>>();
@@ -341,29 +411,36 @@ export function ensureProjectDatabase(projectId: string) {
 async function withProjectRole<T>(projectId: string, work: (client: PoolClient) => Promise<T>) {
   await ensureProjectDatabase(projectId);
   const { schema, role } = projectSchemaNames(projectId);
-  const client = await dataPool().connect();
-  try {
-    // One round trip instead of six. SET LOCAL reverts automatically when the
-    // transaction ends, so no RESET ALL is needed before releasing the client.
-    await client.query(
-      [
-        "BEGIN",
-        `SET LOCAL ROLE ${quoteIdent(role)}`,
-        `SET LOCAL search_path TO ${quoteIdent(schema)}`,
-        `SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`,
-        "SET LOCAL lock_timeout = 2000",
-        "SET LOCAL idle_in_transaction_session_timeout = 15000",
-      ].join("; "),
-    );
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+  return withConcurrencyLimit("pg:global", MAX_CONCURRENT_GLOBAL, () =>
+    withConcurrencyLimit(`pg:${projectId}`, MAX_CONCURRENT_PER_PROJECT, async () => {
+      const client = await dataPool().connect();
+      try {
+        // One round trip with strict resource caps. SET LOCAL reverts automatically
+        // when the transaction ends before returning the client to the pool.
+        await client.query(
+          [
+            "BEGIN",
+            `SET LOCAL ROLE ${quoteIdent(role)}`,
+            `SET LOCAL search_path TO ${quoteIdent(schema)}`,
+            "SET LOCAL statement_timeout = " + STATEMENT_TIMEOUT_MS,
+            "SET LOCAL lock_timeout = 1500",
+            "SET LOCAL idle_in_transaction_session_timeout = 10000",
+            "SET LOCAL work_mem = '8MB'",
+          ].join("; "),
+        );
+        const result = await work(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw pgError(error);
+      } finally {
+        client.release();
+      }
+    }),
+  ).catch((error) => {
     throw pgError(error);
-  } finally {
-    client.release();
-  }
+  });
 }
 
 async function assertProjectRole(client: PoolClient, role: string) {

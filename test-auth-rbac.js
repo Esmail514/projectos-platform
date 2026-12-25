@@ -56,7 +56,7 @@ async function run() {
   const projectPath = `/projects/${fixture.id}`;
   const records = `${projectPath}/products`;
   const runId = randomUUID();
-  const viewerPassword = randomUUID();
+  const viewerPassword = `Aa1!${randomUUID()}`;
   let viewer;
   let row;
 

@@ -99,10 +99,17 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
             autoComplete={isLogin ? "current-password" : "new-password"}
             dir="ltr"
             required
-            minLength={isLogin ? undefined : 8}
+            minLength={isLogin ? undefined : 12}
             maxLength={256}
             className={inputClass}
           />
+          {!isLogin && (
+            <span className="mt-1 block text-xs font-normal text-slate-400">
+              {isArabic
+                ? "12 حرفاً على الأقل مع حرف كبير وصغير ورقم ورمز."
+                : "At least 12 characters with uppercase, lowercase, number, and symbol."}
+            </span>
+          )}
         </label>
         {otp && isLogin && (
           <label className="block text-sm">

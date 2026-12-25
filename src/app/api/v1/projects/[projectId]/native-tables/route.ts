@@ -7,6 +7,7 @@ import {
   projectStore,
 } from "@/lib/project-database";
 import { audit } from "@/lib/service";
+import { enforceBodySize, enforceRateLimit } from "@/lib/security";
 
 type Context = { params: Promise<{ projectId: string }> };
 
@@ -21,6 +22,8 @@ export async function GET(req: NextRequest, { params }: Context) {
     const { projectId } = await params;
     const auth = await requireUser(req, undefined, { projectId, human: true });
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`native-ui:${projectId}:${auth.user.id}`, 60, 60_000);
+    if (limited) return limited;
     const table = req.nextUrl.searchParams.get("table");
     if (!table) {
       const tables = await listProjectTables(projectId, auth.user.allowedTables);
@@ -50,10 +53,14 @@ export async function GET(req: NextRequest, { params }: Context) {
 }
 
 export async function POST(req: NextRequest, { params }: Context) {
+  const sizeError = enforceBodySize(req, 256 * 1024);
+  if (sizeError) return sizeError;
   try {
     const { projectId } = await params;
     const auth = await requireUser(req, "write_records", { projectId, human: true });
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`native-ui:${projectId}:${auth.user.id}`, 60, 60_000);
+    if (limited) return limited;
     const body = (await req.json()) as { table?: unknown; values?: unknown } | null;
     if (typeof body?.table !== "string") {
       return NextResponse.json({ error: "Select a table." }, { status: 400 });
@@ -76,10 +83,14 @@ export async function POST(req: NextRequest, { params }: Context) {
 }
 
 export async function PATCH(req: NextRequest, { params }: Context) {
+  const sizeError = enforceBodySize(req, 256 * 1024);
+  if (sizeError) return sizeError;
   try {
     const { projectId } = await params;
     const auth = await requireUser(req, "write_records", { projectId, human: true });
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`native-ui:${projectId}:${auth.user.id}`, 60, 60_000);
+    if (limited) return limited;
     const body = (await req.json()) as { table?: unknown; id?: unknown; values?: unknown } | null;
     if (typeof body?.table !== "string") {
       return NextResponse.json({ error: "Select a table." }, { status: 400 });
@@ -108,6 +119,8 @@ export async function DELETE(req: NextRequest, { params }: Context) {
     const { projectId } = await params;
     const auth = await requireUser(req, "delete_records", { projectId, human: true });
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`native-ui:${projectId}:${auth.user.id}`, 60, 60_000);
+    if (limited) return limited;
     const table = req.nextUrl.searchParams.get("table");
     const id = req.nextUrl.searchParams.get("id");
     if (!table || !id) return NextResponse.json({ error: "Table and record ID are required." }, { status: 400 });

@@ -4,6 +4,9 @@ import { createProjectApiKeyMaterial, requireUser, type ProjectApiKeyType } from
 import { prisma } from "@/lib/db";
 import { API_KEYS_CACHE_VERSION, bumpCacheVersion } from "@/lib/cache";
 import { unseal } from "@/lib/vault";
+import { enforceBodySize, enforceRateLimit, getClientIp } from "@/lib/security";
+
+const noStore = { "Cache-Control": "private, no-store" };
 
 type Context = { params: Promise<{ projectId: string }> };
 
@@ -52,26 +55,36 @@ export async function GET(req: NextRequest, { params }: Context) {
 }
 
 export async function POST(req: NextRequest, { params }: Context) {
+  const sizeError = enforceBodySize(req, 16 * 1024);
+  if (sizeError) return sizeError;
   try {
     const { projectId } = await params;
     const auth = await requireUser(req, "manage_schema", { projectId, human: true, admin: true });
     if (auth.error) return auth.error;
+    const ip = getClientIp(req);
 
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-    if (!project) return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
+    if (!project) return NextResponse.json({ success: false, error: "Project not found" }, { status: 404, headers: noStore });
 
     const body = await req.json().catch(() => ({}));
     const action = typeof body?.action === "string" ? body.action : "create";
 
     if (action === "reveal") {
+      const limited = await enforceRateLimit(`key-reveal:${auth.user.id}:${projectId}`, 5, 60_000);
+      if (limited) return limited;
       const keyId = typeof body.keyId === "string" ? body.keyId : "";
       const key = await prisma.projectApiKey.findFirst({ where: { id: keyId, keyType: "secret", ...activeKeys(projectId) } });
-      if (!key) return NextResponse.json({ error: "API key not found" }, { status: 404 });
-      if (!key.encryptedSecret) return NextResponse.json({ error: "This legacy key cannot be recovered. Rotate it to enable future reveals." }, { status: 409 });
+      if (!key) return NextResponse.json({ error: "API key not found" }, { status: 404, headers: noStore });
+      if (!key.encryptedSecret) return NextResponse.json({ error: "This legacy key cannot be recovered. Rotate it to enable future reveals." }, { status: 409, headers: noStore });
       const rawKey = unseal(key.encryptedSecret, "project-api-key:" + key.keyHash);
-      await prisma.auditLog.create({ data: { projectId, actorId: auth.user.id, action: "PROJECT_KEY_REVEAL", target: key.id } });
-      return NextResponse.json({ success: true, rawKey }, { headers: { "Cache-Control": "private, no-store" } });
+      await prisma.auditLog.create({
+        data: { projectId, actorId: auth.user.id, action: "PROJECT_KEY_REVEAL", target: key.id, ipAddress: ip },
+      });
+      return NextResponse.json({ success: true, rawKey }, { headers: noStore });
     }
+
+    const writeLimited = await enforceRateLimit(`key-write:${auth.user.id}:${projectId}`, 15, 60_000);
+    if (writeLimited) return writeLimited;
 
     if (action === "ensure-pair") {
       const issuedKeys: Partial<Record<ProjectApiKeyType, string>> = {};
@@ -184,9 +197,10 @@ export async function POST(req: NextRequest, { params }: Context) {
       );
     }
     const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+    const maxExpiryMs = Date.now() + 366 * 24 * 60 * 60 * 1000;
     const allowedTables = body.allowedTables;
     if (
-      (expiresAt && !(expiresAt > new Date())) ||
+      (expiresAt && (!(expiresAt > new Date()) || expiresAt.getTime() > maxExpiryMs)) ||
       (allowedTables != null &&
         (!Array.isArray(allowedTables) ||
           !allowedTables.length ||

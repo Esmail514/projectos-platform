@@ -9,6 +9,7 @@ import {
   type ExportDataset,
 } from "@/lib/analytics-queries";
 import { syncProjectToClickHouse } from "@/lib/analytics-sync";
+import { enforceRateLimit, TooManyConcurrentError, withConcurrencyLimit } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
 
     const exportDataset = q.get("export") as ExportDataset | null;
     if (exportDataset) {
+      const exportLimited = await enforceRateLimit(`ch-export:${projectId}:${auth.user.id}`, 10, 60_000);
+      if (exportLimited) return exportLimited;
       if (!DATASETS.has(exportDataset)) {
         return NextResponse.json({ error: "Invalid export dataset" }, { status: 400 });
       }
@@ -70,9 +73,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
       });
     }
 
-    const dashboard = await getProjectDashboard(projectId, mode, range, true);
+    const readLimited = await enforceRateLimit(`ch-read:${projectId}:${auth.user.id}`, 60, 60_000);
+    if (readLimited) return readLimited;
+    const dashboard = await withConcurrencyLimit(`ch-read:${projectId}`, 6, () =>
+      getProjectDashboard(projectId, mode, range, true),
+    );
     return NextResponse.json({ success: true, dashboard }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    if (error instanceof TooManyConcurrentError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 429, headers: { "Retry-After": "2", "Cache-Control": "private, no-store" } },
+      );
+    }
     console.error("Analytics GET failed:", error instanceof Error ? error.message : "unknown");
     return NextResponse.json(
       { success: false, error: "Could not load ClickHouse analytics" },
@@ -97,9 +110,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     if (action !== "sync") {
       return NextResponse.json({ error: "Unsupported analytics action" }, { status: 400 });
     }
-    const run = await syncProjectToClickHouse(projectId);
+    const syncLimited = await enforceRateLimit(`ch-sync:${projectId}`, 4, 60_000);
+    if (syncLimited) return syncLimited;
+    const run = await withConcurrencyLimit(`ch-sync:${projectId}`, 1, () => syncProjectToClickHouse(projectId));
     return NextResponse.json({ success: true, run }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    if (error instanceof TooManyConcurrentError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 429, headers: { "Retry-After": "5", "Cache-Control": "private, no-store" } },
+      );
+    }
     console.error("Analytics POST failed:", error instanceof Error ? error.message : "unknown");
     return NextResponse.json(
       { success: false, error: "Could not sync project data to ClickHouse" },

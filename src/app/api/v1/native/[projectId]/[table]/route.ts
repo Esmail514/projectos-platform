@@ -5,10 +5,18 @@ import { prisma } from "@/lib/db";
 import { projectStore } from "@/lib/project-database";
 import { json, failure, check, audit } from "@/lib/service";
 import { trackProjectResponse } from "@/lib/project-api-telemetry";
+import { enforceBodySize, enforceRateLimit, getClientIp } from "@/lib/security";
 async function handler(req: NextRequest, { params }: { params: Promise<{ projectId: string; table: string }> }) {
   return trackProjectResponse(req, async () => {
+    const sizeError = enforceBodySize(req, 256 * 1024);
+    if (sizeError) return sizeError;
     try {
       const { projectId, table } = await params;
+      const ip = getClientIp(req);
+      const ipLimited = await enforceRateLimit(`native-ip:${projectId}:${ip}`, 180, 60_000);
+      if (ipLimited) return ipLimited;
+      const projLimited = await enforceRateLimit(`native-proj:${projectId}`, 600, 60_000);
+      if (projLimited) return projLimited;
       const method = req.method;
       const auth = await requireUser(
         req,

@@ -1,4 +1,3 @@
-import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -7,10 +6,12 @@ import {
   getPermissionOverrides,
   getUserPermissions,
   hashPassword,
+  hashUserApiKey,
   isPermissionOverrides,
   isUserRole,
   requireUser,
 } from "@/lib/auth";
+import { enforceBodySize, enforceRateLimit, validateStrongPassword } from "@/lib/security";
 
 export async function GET(req: NextRequest) {
   try {
@@ -44,9 +45,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const sizeError = enforceBodySize(req, 32 * 1024);
+  if (sizeError) return sizeError;
   try {
     const auth = await requireUser(req, "manage_users");
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`users-write:${auth.user.id}`, 20, 60_000);
+    if (limited) return limited;
 
     const body = await req.json();
     const { email, name, password, role = "DEVELOPER", permissions, isActive = true } = body ?? {};
@@ -54,17 +59,20 @@ export async function POST(req: NextRequest) {
       typeof email !== "string" ||
       !email.trim() ||
       email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
       typeof name !== "string" ||
       !name.trim() ||
-      name.length > 160 ||
-      typeof password !== "string" ||
-      password.length < 8 ||
-      password.length > 256
+      name.length > 160
     ) {
       return NextResponse.json(
-        { success: false, error: "A name, email, and password of 8–256 characters are required" },
+        { success: false, error: "A valid name and email are required" },
         { status: 400 },
       );
+    }
+    const normalizedEmail = email.toLowerCase().trim();
+    const policy = validateStrongPassword(password, { email: normalizedEmail, name: name.trim() });
+    if (!policy.ok) {
+      return NextResponse.json({ success: false, error: policy.error }, { status: 400 });
     }
     if (
       !isUserRole(role) ||
@@ -83,7 +91,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
     const existing = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
     if (existing) {
       return NextResponse.json({ success: false, error: "User with this email already exists" }, { status: 409 });
@@ -99,7 +106,7 @@ export async function POST(req: NextRequest) {
           role,
           isActive,
           passwordHash,
-          apiKey: apiKey ? digest(apiKey) : undefined,
+          apiKey: apiKey ? hashUserApiKey(apiKey) : undefined,
           permissions: permissions ? JSON.stringify(permissions) : null,
         },
       });

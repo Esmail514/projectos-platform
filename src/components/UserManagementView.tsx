@@ -236,12 +236,19 @@ export function UserManagementView({ lang, currentUser, onCurrentUserChanged }: 
                   {dialog.kind === "create" && (
                     <>
                       <label className="block text-sm font-medium">{t.email}<input name="email" type="email" autoComplete="off" required maxLength={254} dir="ltr" className={control} /></label>
-                      <label className="block text-sm font-medium">{t.password}<input name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={256} dir="ltr" className={control} /></label>
+                      <label className="block text-sm font-medium">{t.password}
+                        <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={256} dir="ltr" className={control} />
+                        <span className="mt-1 block text-xs font-normal text-slate-400">
+                          {lang === "ar"
+                            ? "12+ حرفاً (كبير، صغير، رقم، رمز) — لا تستخدم كلمات شائعة أو البريد."
+                            : "12+ chars (upper, lower, digit, symbol) — no common phrases or email."}
+                        </span>
+                      </label>
                     </>
                   )}
                   {dialog.kind === "edit" && (
                     <label className="block text-sm font-medium">{copy.newPassword}
-                      <input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={256} dir="ltr" className={control} />
+                      <input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} dir="ltr" className={control} />
                       <span className="mt-1 block text-xs font-normal text-slate-300">{copy.passwordHint}</span>
                     </label>
                   )}

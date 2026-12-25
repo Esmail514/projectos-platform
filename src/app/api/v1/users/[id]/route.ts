@@ -1,13 +1,14 @@
-import { digest } from "@/lib/vault";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { invalidateUserCache } from "@/lib/cache";
+import { enforceBodySize, enforceRateLimit, validateStrongPassword } from "@/lib/security";
 import {
   canManageUser,
   generateApiKey,
   getPermissionOverrides,
   getUserPermissions,
   hashPassword,
+  hashUserApiKey,
   isPermissionOverrides,
   isUserRole,
   requireUser,
@@ -17,9 +18,13 @@ import {
 type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Context) {
+  const sizeError = enforceBodySize(req, 32 * 1024);
+  if (sizeError) return sizeError;
   try {
     const auth = await requireUser(req, "manage_users");
     if (auth.error) return auth.error;
+    const limited = await enforceRateLimit(`users-write:${auth.user.id}`, 20, 60_000);
+    if (limited) return limited;
 
     const { id } = await params;
     const patch = await req.json();
@@ -32,14 +37,23 @@ export async function PATCH(req: NextRequest, { params }: Context) {
       (role !== undefined && !isUserRole(role)) ||
       (permissions != null && !isPermissionOverrides(permissions)) ||
       (isActive !== undefined && typeof isActive !== "boolean") ||
-      (password !== undefined && (typeof password !== "string" || password.length < 8 || password.length > 256)) ||
       (resetApiKey !== undefined && typeof resetApiKey !== "boolean")
     ) {
       return NextResponse.json({ success: false, error: "Invalid user changes" }, { status: 400 });
     }
 
-    const target = await prisma.user.findUnique({ where: { id }, select: { role: true, permissions: true } });
+    const target = await prisma.user.findUnique({ where: { id }, select: { email: true, name: true, role: true, permissions: true } });
     if (!target) return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+
+    if (password !== undefined) {
+      const policy = validateStrongPassword(password, {
+        email: target.email,
+        name: typeof name === "string" ? name.trim() : target.name,
+      });
+      if (!policy.ok) {
+        return NextResponse.json({ success: false, error: policy.error }, { status: 400 });
+      }
+    }
 
     const selfRotation = auth.user.id === id && resetApiKey === true && Object.keys(patch).length === 1;
     const nextRole = role ?? target.role;
@@ -100,7 +114,7 @@ export async function PATCH(req: NextRequest, { params }: Context) {
             permissions === undefined ? undefined : permissions === null ? null : JSON.stringify(permissions),
           isActive,
           passwordHash,
-          apiKey: apiKey ? digest(apiKey) : undefined,
+          apiKey: apiKey ? hashUserApiKey(apiKey) : undefined,
         },
       });
       let deletedTokens: string[] = [];

@@ -2,18 +2,33 @@ import { NextRequest, NextResponse } from "next/server";
 import { AutoApiError, executeAutoAPI, saveRows } from "@/lib/auto-api-engine";
 import { requireUser } from "@/lib/auth";
 import { trackProjectResponse } from "@/lib/project-api-telemetry";
+import {
+  enforceBodySize,
+  enforceRateLimit,
+  getClientIp,
+  TooManyConcurrentError,
+  withConcurrencyLimit,
+} from "@/lib/security";
 type Context = { params: Promise<{ projectId: string; table: string }> };
 async function handler(req: NextRequest, { params }: Context) {
   return trackProjectResponse(req, async () => {
+    const sizeError = enforceBodySize(req, 1024 * 1024);
+    if (sizeError) return sizeError;
     try {
       const { projectId, table } = await params;
       const { method } = req;
+      const ip = getClientIp(req);
+      const ipLimited = await enforceRateLimit(`tbl-ip:${projectId}:${ip}`, 180, 60_000);
+      if (ipLimited) return ipLimited;
+      const projLimited = await enforceRateLimit(`tbl-proj:${projectId}`, 600, 60_000);
+      if (projLimited) return projLimited;
       const auth = await requireUser(
         req,
         method === "GET" ? undefined : method === "DELETE" ? "delete_records" : "write_records",
         { projectId },
       );
       if (auth.error) return auth.error;
+      return await withConcurrencyLimit(`api:${projectId}`, 12, async () => {
       const { user } = auth;
       const search = req.nextUrl.searchParams;
       const recordId = search.get("id") || undefined;
@@ -51,7 +66,11 @@ async function handler(req: NextRequest, { params }: Context) {
         version: req.headers.get("if-match") ?? undefined,
       });
       return NextResponse.json({ success: true, data }, { status: method === "PATCH" ? 200 : 201 });
+      });
     } catch (e) {
+      if (e instanceof TooManyConcurrentError) {
+        return NextResponse.json({ error: e.message }, { status: 429, headers: { "Retry-After": "1" } });
+      }
       const known = e instanceof AutoApiError;
       return NextResponse.json(
         { error: known ? e.message : "Request failed" },

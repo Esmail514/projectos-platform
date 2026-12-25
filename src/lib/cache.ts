@@ -246,6 +246,39 @@ export async function cacheSetIfAbsent(key: string, value: unknown, ttlMs: numbe
   return true;
 }
 
+/**
+ * Atomic fixed-window counter backed by Redis when available, falling back to
+ * bounded in-process memory. Returns the current hit count and remaining TTL.
+ */
+export async function cacheIncrementWindow(
+  key: string,
+  windowMs: number,
+): Promise<{ count: number; resetMs: number }> {
+  const safeWindow = Math.max(1_000, Math.round(windowMs));
+  const result = await redisOp(async (client) => {
+    const count = await client.incr(key);
+    let ttl = await client.pttl(key);
+    if (count === 1 || ttl < 0) {
+      await client.pexpire(key, safeWindow);
+      ttl = safeWindow;
+    }
+    return { count: Number(count) || 1, resetMs: ttl > 0 ? ttl : safeWindow };
+  });
+  if (result.ok) return result.value;
+
+  const now = Date.now();
+  const entry = runtime.memory.get(key);
+  if (!entry || entry.expiresAt <= now) {
+    memorySet(key, "1", safeWindow);
+    return { count: 1, resetMs: safeWindow };
+  }
+  const next = (Number(entry.data) || 0) + 1;
+  const resetMs = Math.max(1, entry.expiresAt - now);
+  runtime.memory.delete(key);
+  runtime.memory.set(key, { data: String(next), expiresAt: entry.expiresAt });
+  return { count: next, resetMs };
+}
+
 export async function cacheDelete(...keys: string[]): Promise<void> {
   if (!keys.length) return;
   for (const key of keys) memoryDelete(key);

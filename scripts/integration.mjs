@@ -10,7 +10,7 @@ import { TOTP } from "otpauth";
 import { Client } from "pg";
 import next from "next";
 const dir = mkdtempSync(join(tmpdir(), "projectos-integration-"));
-const password = randomUUID(),
+const password = `Aa1!${randomUUID()}`,
   email = "admin@example.test";
 const adminDatabaseUrl =
   process.env.PROJECTOS_TEST_ADMIN_DATABASE_URL ||
@@ -347,7 +347,7 @@ async function test() {
   assert.match(loginCookie, /HttpOnly/i);
   assert.match(loginCookie, /SameSite=lax/i);
   assert.match(loginCookie, /Path=\//i);
-  assert.match(loginCookie, /Max-Age=2592000/i);
+  assert.match(loginCookie, /Max-Age=604800/i);
   const extraSession = await loginRes.json();
   const extraAuth = { authorization: "Bearer " + extraSession.token };
   const meRes = await fetch(base + "/api/v1/auth/me", { headers: extraAuth });
@@ -384,7 +384,12 @@ async function test() {
   assert.match(clearCookie, /SameSite=lax/i);
   assert.match(clearCookie, /Max-Age=0/i);
   requests++;
-  const tempPassword = randomUUID();
+  const tempPassword = `Aa1!${randomUUID()}`;
+  await call(
+    "/users",
+    { name: "Weak", email: "weak-test@example.test", password: "password123", role: "VIEWER" },
+    400,
+  );
   const tempUser = (
     await call("/users", {
       name: "Session Test User",
@@ -396,9 +401,35 @@ async function test() {
   const tempLogin = await call("/auth/login", { email: tempUser.email, password: tempPassword }, 200, {});
   const tempAuth = { authorization: "Bearer " + tempLogin.token };
   await call("/auth/me", undefined, 200, tempAuth);
-  await call("/users/" + tempUser.id, { password: randomUUID() }, 200, access, "PATCH");
+  await call("/users/" + tempUser.id, { password: `Bb2@${randomUUID()}` }, 200, access, "PATCH");
   await call("/auth/me", undefined, 401, tempAuth);
   await call("/users/" + tempUser.id, undefined, 200, access, "DELETE");
+  // Security hardening regression checks
+  await call(root + "/native-sql", { sql: "SELECT pg_sleep(5)" }, 403);
+  await call(root + "/native-sql", { sql: "SELECT pg_read_file('/etc/passwd')" }, 403);
+  await call(root + "/native-sql", { sql: "DO $$ BEGIN END $$" }, 403);
+  const secRes = await fetch(base + "/api/health");
+  assert.equal(secRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(secRes.headers.get("x-frame-options"), "DENY");
+  assert.equal(secRes.headers.get("x-powered-by"), null);
+  assert.ok(secRes.headers.get("strict-transport-security"));
+  assert.ok(secRes.headers.get("content-security-policy"));
+  const csrfRes = await fetch(base + "/api/v1/account", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      cookie: loginCookie.split(";")[0],
+      origin: "https://evil.example",
+    },
+    body: JSON.stringify({ action: "revoke_all" }),
+  });
+  assert.equal(csrfRes.status, 403);
+  for (let i = 0; i < 4; i++) {
+    await call("/auth/login", { email: "lockout-check@example.test", password: `Xx9!${randomUUID()}` }, 401, {});
+  }
+  await call("/auth/login", { email: "lockout-check@example.test", password: `Xx9!${randomUUID()}` }, 429, {});
+  await call("/auth/login", { email: "lockout-check@example.test", password: `Xx9!${randomUUID()}` }, 429, {});
+  assert.ok(a.issuedKeys.secret.startsWith("pos_sk_") && a.issuedKeys.secret.length >= 50);
   const setup = await call("/account", { action: "setup", password });
   const totp = new TOTP({ secret: setup.secret });
   if (Date.now() % 30000 > 26000) await new Promise((r) => setTimeout(r, 4100));
