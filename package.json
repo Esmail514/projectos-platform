@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit --incremental false",
     "upgrade": "prisma db push --skip-generate && prisma generate && node --env-file-if-exists=.env --import tsx scripts/upgrade.ts",
     "worker": "node --env-file-if-exists=.env --import tsx scripts/worker.ts",
-    "test": "node --import tsx --test scripts/quality.test.cjs scripts/cache.test.mjs scripts/deploy/release.test.mjs && node scripts/integration.mjs",
+    "test": "node --import tsx --test scripts/quality.test.cjs scripts/cache.test.mjs scripts/analytics.test.mjs scripts/deploy/release.test.mjs && node scripts/integration.mjs",
     "init:key": "node --env-file-if-exists=.env scripts/init-key.mjs"
   },
   "dependencies": {

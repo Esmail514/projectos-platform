@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import {
-  Bell,
   BookOpen,
   Box,
   Check,
@@ -10,7 +9,6 @@ import {
   FolderGit2,
   Globe,
   HelpCircle,
-  Lightbulb,
   LogOut,
   Plug,
   Search,
@@ -23,7 +21,6 @@ import type { Project, User } from "@/types";
 interface NavbarProps {
   lang: Language;
   onLanguageChange: (lang: Language) => void;
-  onOpenAlerts?: () => void;
   onOpenDocs?: () => void;
   onOpenConnect?: () => void;
   onOpenCommand?: () => void;
@@ -42,7 +39,6 @@ const iconButtonClass =
 export function Navbar({
   lang,
   onLanguageChange,
-  onOpenAlerts,
   onOpenDocs,
   onOpenConnect,
   onOpenCommand,
@@ -203,21 +199,10 @@ export function Navbar({
             </button>
           )}
 
-          {currentUser && selectedProject && (
-            <>
-              <a
-                href="#advisors"
-                title={ar ? "التنبيهات والنصائح" : "Advisors"}
-                className={`${iconButtonClass} relative hidden sm:flex`}
-              >
-                <Lightbulb className="size-4" aria-hidden="true" />
-              </a>
-              {currentUser.permissions?.manage_schema && currentUser.permissions?.execute_sql && (
-                <a href="#sql" title={ar ? "محرّر SQL" : "SQL Editor"} className={`${iconButtonClass} hidden sm:flex`}>
-                  <SquareTerminal className="size-4" aria-hidden="true" />
-                </a>
-              )}
-            </>
+          {currentUser && selectedProject && currentUser.permissions?.manage_schema && currentUser.permissions?.execute_sql && (
+            <a href="#sql" title={ar ? "محرّر SQL" : "SQL Editor"} className={`${iconButtonClass} hidden sm:flex`}>
+              <SquareTerminal className="size-4" aria-hidden="true" />
+            </a>
           )}
 
           {currentUser && onOpenDocs && (
@@ -236,17 +221,6 @@ export function Navbar({
             </button>
           )}
 
-          {currentUser && onOpenAlerts && currentUser.permissions?.manage_alerts && (
-            <button
-              type="button"
-              onClick={onOpenAlerts}
-              aria-label={t.settings}
-              title={t.settings}
-              className={iconButtonClass}
-            >
-              <Bell className="size-4 text-amber-300" aria-hidden="true" />
-            </button>
-          )}
 
           <button
             type="button"

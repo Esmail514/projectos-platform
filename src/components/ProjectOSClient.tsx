@@ -12,104 +12,58 @@ import type { Project, TableSchema, User } from "@/types";
 
 const tabFallback = () => <ShimmerWorkspace />;
 
-const Workspace = dynamic(() => import("./studio/Workspace").then((m) => m.Workspace), {
-  ssr: false,
-  loading: tabFallback,
-});
 const AccountView = dynamic(() => import("./studio/Account").then((m) => m.AccountView), { loading: tabFallback });
 const ProjectsDashboard = dynamic(() => import("@/components/ProjectsDashboard").then((m) => m.ProjectsDashboard), {
   loading: tabFallback,
 });
-const ProjectOverview = dynamic(() => import("@/components/ProjectOverview").then((m) => m.ProjectOverview), {
+const ProjectDashboards = dynamic(() => import("@/components/ProjectDashboards").then((m) => m.ProjectDashboards), {
   loading: tabFallback,
 });
 const ProjectTables = dynamic(() => import("@/components/ProjectTables").then((m) => m.ProjectTables), {
   loading: tabFallback,
 });
-const ProjectRequestFailures = dynamic(
-  () => import("@/components/ProjectRequestFailures").then((m) => m.ProjectRequestFailures),
+const ProjectSqlEditor = dynamic(() => import("@/components/ProjectSqlEditor").then((m) => m.ProjectSqlEditor), {
+  loading: tabFallback,
+});
+const ProjectConnectView = dynamic(
+  () => import("@/components/ProjectConnectView").then((m) => m.ProjectConnectView),
   { loading: tabFallback },
 );
 const SchemaDesigner = dynamic(() => import("@/components/SchemaDesigner").then((m) => m.SchemaDesigner));
-const ObservabilityCenter = dynamic(
-  () => import("@/components/ObservabilityCenter").then((m) => m.ObservabilityCenter),
-  { loading: tabFallback },
-);
-const LiveLogsViewer = dynamic(() => import("@/components/LiveLogsViewer").then((m) => m.LiveLogsViewer), {
-  loading: tabFallback,
-});
 const UserManagementView = dynamic(
   () => import("@/components/UserManagementView").then((m) => m.UserManagementView),
   { loading: tabFallback },
 );
-const AlertSettingsModal = dynamic(() => import("@/components/AlertSettingsModal").then((m) => m.AlertSettingsModal));
 const APIDocumentationModal = dynamic(() =>
   import("@/components/APIDocumentationModal").then((m) => m.APIDocumentationModal),
 );
 const AuthForm = dynamic(() => import("@/components/AuthForm").then((m) => m.AuthForm));
-const ProjectSqlEditor = dynamic(() => import("@/components/ProjectSqlEditor").then((m) => m.ProjectSqlEditor), {
-  loading: tabFallback,
-});
-const ProjectImages = dynamic(() => import("@/components/ProjectImages").then((m) => m.ProjectImages), {
-  loading: tabFallback,
-});
 const CommandPaletteModal = dynamic(() =>
   import("@/components/CommandPaletteModal").then((m) => m.CommandPaletteModal),
-);
-const ProjectDatabaseView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectDatabaseView),
-  { loading: tabFallback },
-);
-const ProjectAuthenticationView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectAuthenticationView),
-  { loading: tabFallback },
-);
-const ProjectFunctionsView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectFunctionsView),
-  { loading: tabFallback },
-);
-const ProjectComputeView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectComputeView),
-  { loading: tabFallback },
-);
-const ProjectRealtimeView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectRealtimeView),
-  { loading: tabFallback },
-);
-const ProjectAdvisorsView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectAdvisorsView),
-  { loading: tabFallback },
-);
-const ProjectIntegrationsView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectIntegrationsView),
-  { loading: tabFallback },
-);
-const ProjectSettingsView = dynamic(
-  () => import("@/components/ProjectStudioPanels").then((m) => m.ProjectSettingsView),
-  { loading: tabFallback },
 );
 
 const workspaceTabs: WorkspaceTab[] = [
   "account",
-  "operations",
   "projects",
-  "overview",
+  "dashboards",
   "tables",
   "sql",
-  "database",
-  "authentication",
-  "storage",
-  "functions",
-  "compute",
-  "realtime",
-  "advisors",
-  "observability",
-  "logs",
-  "integrations",
-  "settings",
-  "api",
+  "connect",
   "usersControl",
 ];
+
+// Map legacy hash routes seamlessly into the 4 streamlined tabs
+function resolveHashTab(raw: string): WorkspaceTab {
+  if (workspaceTabs.includes(raw as WorkspaceTab)) return raw as WorkspaceTab;
+  if (raw === "overview" || raw === "observability" || raw === "advisors" || raw === "compute" || raw === "realtime") {
+    return "dashboards";
+  }
+  if (raw === "database" || raw === "storage") return "tables";
+  if (raw === "settings" || raw === "functions" || raw === "api" || raw === "integrations" || raw === "operations") {
+    return "connect";
+  }
+  return "projects";
+}
 
 const primaryButton =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500";
@@ -124,7 +78,6 @@ const labels = {
     projectError: "تعذّر تحميل المشاريع.",
     retry: "إعادة المحاولة",
     openProjects: "← العودة إلى المشاريع",
-    settings: "الإعدادات",
     selectProject: "اختر مشروعاً من القائمة لعرض لوحة العمل.",
     close: "إغلاق",
   },
@@ -137,7 +90,6 @@ const labels = {
     projectError: "Could not load projects.",
     retry: "Try again",
     openProjects: "← Back to all projects",
-    settings: "Settings",
     selectProject: "Select a project from the welcome screen to open its workspace.",
     close: "Close",
   },
@@ -151,7 +103,7 @@ export default function ProjectOSClient() {
   const [tableId, setTableId] = useState<string>();
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState(false);
-  const [modal, setModal] = useState<"schema" | "alerts" | "docs" | "command" | null>(null);
+  const [modal, setModal] = useState<"schema" | "docs" | "command" | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState(false);
@@ -180,15 +132,7 @@ export default function ProjectOSClient() {
   const canRunNative = canUseSql && permissions?.write_records === true && permissions?.delete_records === true;
 
   const canOpenTab =
-    activeTab === "usersControl"
-      ? permissions?.manage_users
-      : activeTab === "observability" || activeTab === "logs"
-        ? permissions?.view_monitoring
-        : activeTab === "sql"
-          ? canUseSql
-          : !selectedProject && activeTab === "settings"
-            ? permissions?.manage_users || permissions?.view_monitoring || permissions?.manage_alerts
-            : true;
+    activeTab === "usersControl" ? permissions?.manage_users : activeTab === "sql" ? canUseSql : true;
 
   const checkSession = useCallback(async (signal?: AbortSignal) => {
     setSessionLoading(true);
@@ -266,8 +210,8 @@ export default function ProjectOSClient() {
 
     function updateTab() {
       const url = new URL(window.location.href);
-      const tab = workspaceTabs.find((item) => item === url.hash.slice(1)) ?? "projects";
-      const clearProject = tab === "projects" || tab === "account";
+      const tab = resolveHashTab(url.hash.slice(1));
+      const clearProject = tab === "projects" || tab === "account" || tab === "usersControl";
       setIssued(undefined);
       if (clearProject && url.searchParams.has("project")) {
         url.searchParams.delete("project");
@@ -336,7 +280,6 @@ export default function ProjectOSClient() {
       setTableId(undefined);
       setModal(null);
       setCurrentUser(null);
-      setIssued(undefined);
       window.location.hash = "projects";
       void checkSession();
     } catch {
@@ -351,11 +294,12 @@ export default function ProjectOSClient() {
     const url = new URL(window.location.href);
     url.searchParams.set("project", project.id);
     url.searchParams.delete("tool");
-    url.hash = project.status === "active" ? "overview" : "operations";
+    const targetTab: WorkspaceTab = project.status === "active" ? "dashboards" : "connect";
+    url.hash = targetTab;
     window.history.pushState(window.history.state, "", url);
     setProjectId(project.id);
     setTableId(undefined);
-    setActiveTab(project.status === "active" ? "overview" : "operations");
+    setActiveTab(targetTab);
     setModal(null);
   }
 
@@ -364,6 +308,7 @@ export default function ProjectOSClient() {
   }
 
   function openPlatformTab(tab: "usersControl" | "logs" | "settings") {
+    if (tab !== "usersControl") return;
     const url = new URL(window.location.href);
     url.searchParams.delete("project");
     url.hash = tab;
@@ -415,11 +360,6 @@ export default function ProjectOSClient() {
   }
 
   const showProjectSidebar = Boolean(currentUser && selectedProject && activeTab !== "projects");
-  const isPlatformConsole = Boolean(
-    currentUser &&
-    !selectedProject &&
-    (activeTab === "usersControl" || activeTab === "logs" || activeTab === "settings"),
-  );
 
   return (
     <div className="flex min-h-dvh flex-col bg-cyber-darker text-slate-100">
@@ -437,9 +377,8 @@ export default function ProjectOSClient() {
       <Navbar
         lang={lang}
         onLanguageChange={changeLanguage}
-        onOpenAlerts={selectedProject ? undefined : () => setModal("alerts")}
         onOpenDocs={selectedProject ? () => setModal("docs") : undefined}
-        onOpenConnect={selectedProject ? () => navigateTab("settings") : undefined}
+        onOpenConnect={selectedProject ? () => navigateTab("connect") : undefined}
         onOpenCommand={currentUser ? () => setModal("command") : undefined}
         currentUser={currentUser}
         projects={projects}
@@ -521,105 +460,53 @@ export default function ProjectOSClient() {
               canCreateProject={permissions?.create_project === true}
               onOpenPlatformTab={openPlatformTab}
             />
-          ) : isPlatformConsole ? (
+          ) : activeTab === "usersControl" ? (
             <section className="mx-auto max-w-6xl space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyber-border pb-4">
-                <a
-                  href="#projects"
-                  className="inline-flex min-h-10 items-center text-sm font-medium text-sky-400 hover:underline"
-                >
-                  {copy.openProjects}
-                </a>
-                <nav aria-label={copy.settings} className="flex flex-wrap gap-2">
-                  {[
-                    {
-                      id: "usersControl" as const,
-                      label: t.usersControl,
-                      visible: permissions?.manage_users,
-                    },
-                    {
-                      id: "logs" as const,
-                      label: t.liveLogs,
-                      visible: permissions?.view_monitoring,
-                    },
-                  ]
-                    .filter((item) => item.visible)
-                    .map(({ id, label }) => (
-                      <a
-                        key={id}
-                        href={`#${id}`}
-                        className={`inline-flex min-h-10 items-center rounded-lg border px-3 text-sm ${
-                          activeTab === id
-                            ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200"
-                            : "border-cyber-border text-slate-300 hover:bg-cyber-card"
-                        }`}
-                      >
-                        {label}
-                      </a>
-                    ))}
-                  {permissions?.manage_alerts && (
-                    <button
-                      type="button"
-                      onClick={() => setModal("alerts")}
-                      className="min-h-10 rounded-lg border border-cyber-border px-3 text-sm text-slate-300 hover:bg-cyber-card"
-                    >
-                      {t.settings}
-                    </button>
-                  )}
-                </nav>
-              </div>
-              {activeTab === "logs" && <LiveLogsViewer lang={lang} />}
-              {activeTab === "usersControl" && (
-                <UserManagementView
-                  lang={lang}
-                  currentUser={currentUser}
-                  onCurrentUserChanged={() => void checkSession()}
-                />
-              )}
-              {activeTab === "settings" && permissions?.manage_users && (
-                <UserManagementView
-                  lang={lang}
-                  currentUser={currentUser}
-                  onCurrentUserChanged={() => void checkSession()}
-                />
-              )}
+              <a
+                href="#projects"
+                className="inline-flex min-h-10 items-center text-sm font-medium text-sky-400 hover:underline"
+              >
+                {copy.openProjects}
+              </a>
+              <UserManagementView
+                lang={lang}
+                currentUser={currentUser}
+                onCurrentUserChanged={() => void checkSession()}
+              />
             </section>
           ) : !selectedProject ? (
             projectsLoading ? (
               <ShimmerWorkspace label={copy.projectLoading} />
             ) : (
-            <section className="mx-auto max-w-2xl space-y-4 rounded-xl border border-cyber-border bg-cyber-dark p-6">
-              {projectsError ? (
-                <div className="space-y-3">
-                  <p role="alert" className="text-rose-200">
-                    {copy.projectError}
-                  </p>
-                  <button type="button" className={primaryButton} onClick={refreshProjects}>
-                    {copy.retry}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <p className="text-slate-300">{copy.selectProject}</p>
-                  <a href="#projects" className={primaryButton}>
-                    {copy.openProjects}
-                  </a>
-                </>
-              )}
-            </section>
+              <section className="mx-auto max-w-2xl space-y-4 rounded-xl border border-cyber-border bg-cyber-dark p-6">
+                {projectsError ? (
+                  <div className="space-y-3">
+                    <p role="alert" className="text-rose-200">
+                      {copy.projectError}
+                    </p>
+                    <button type="button" className={primaryButton} onClick={refreshProjects}>
+                      {copy.retry}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-slate-300">{copy.selectProject}</p>
+                    <a href="#projects" className={primaryButton}>
+                      {copy.openProjects}
+                    </a>
+                  </>
+                )}
+              </section>
             )
           ) : (
             <>
-              {activeTab === "operations" && (
-                <Workspace
+              {activeTab === "dashboards" && (
+                <ProjectDashboards
                   key={selectedProject.id}
+                  lang={lang}
                   project={selectedProject}
-                  ar={lang === "ar"}
-                  refresh={refreshProjects}
+                  canSync={permissions?.view_monitoring === true}
                 />
-              )}
-              {activeTab === "overview" && (
-                <ProjectOverview key={selectedProject.id} lang={lang} project={selectedProject} />
               )}
               {activeTab === "tables" && (
                 <section className="mx-auto max-w-6xl space-y-5">
@@ -645,77 +532,14 @@ export default function ProjectOSClient() {
                   canRunNative={canRunNative}
                 />
               )}
-              {activeTab === "database" && (
-                <ProjectDatabaseView
-                  key={selectedProject.id}
-                  lang={lang}
-                  project={selectedProject}
-                  canRunNative={canRunNative}
-                  onCreateTable={canManageSchema ? () => setModal("schema") : undefined}
-                />
-              )}
-              {(activeTab === "authentication" || activeTab === "usersControl") && (
-                <ProjectAuthenticationView
+              {activeTab === "connect" && (
+                <ProjectConnectView
                   key={selectedProject.id}
                   lang={lang}
                   project={selectedProject}
                   currentUser={scoped!}
-                  refresh={refreshProjects}
-                />
-              )}
-              {activeTab === "storage" && (
-                <ProjectImages
-                  key={selectedProject.id}
-                  project={selectedProject}
-                  lang={lang}
-                  canDelete={permissions?.delete_records === true}
-                  canUpload={permissions?.write_records === true}
-                />
-              )}
-              {(activeTab === "functions" || activeTab === "api") && (
-                <ProjectFunctionsView key={selectedProject.id} lang={lang} project={selectedProject} />
-              )}
-              {activeTab === "compute" && (
-                <ProjectComputeView key={selectedProject.id} lang={lang} project={selectedProject} />
-              )}
-              {activeTab === "realtime" && (
-                <ProjectRealtimeView
-                  key={selectedProject.id}
-                  lang={lang}
-                  project={selectedProject}
-                  canManageAlerts={permissions?.manage_alerts === true}
-                />
-              )}
-              {activeTab === "advisors" && (
-                <ProjectAdvisorsView key={selectedProject.id} lang={lang} project={selectedProject} />
-              )}
-              {activeTab === "observability" && (
-                <div className="mx-auto max-w-6xl min-w-0 space-y-5">
-                  <ObservabilityCenter key={selectedProject.id} lang={lang} project={selectedProject} />
-                  <ProjectRequestFailures key={selectedProject.id} lang={lang} projectId={selectedProject.id} />
-                </div>
-              )}
-              {activeTab === "logs" && (
-                <div className="mx-auto max-w-6xl">
-                  <LiveLogsViewer key={selectedProject.id} projectId={selectedProject.id} lang={lang} />
-                </div>
-              )}
-              {activeTab === "integrations" && (
-                <ProjectIntegrationsView
-                  key={selectedProject.id}
-                  lang={lang}
-                  project={selectedProject}
-                  canManageAlerts={permissions?.manage_alerts === true}
-                  onOpenAlerts={() => setModal("alerts")}
-                />
-              )}
-              {activeTab === "settings" && (
-                <ProjectSettingsView
-                  key={selectedProject.id}
-                  lang={lang}
-                  project={selectedProject}
-                  currentUser={scoped!}
-                  onOpenAlerts={() => setModal("alerts")}
+                  onOpenDocs={() => setModal("docs")}
+                  onRefresh={refreshProjects}
                 />
               )}
             </>
@@ -728,8 +552,8 @@ export default function ProjectOSClient() {
           title={lang === "ar" ? "احفظ المفتاح السري الآن" : "Save your secret key now"}
           description={
             lang === "ar"
-              ? "يمكنك إظهار هذا المفتاح لاحقًا من إعدادات المشروع، قسم مفاتيح API."
-              : "You can reveal this key later in project settings under API Keys."
+              ? "يمكنك إظهار هذا المفتاح لاحقًا من تبويب «الربط والـ API»."
+              : "You can reveal this key later in Connect & API."
           }
           closeLabel={copy.close}
           onClose={() => setIssued(undefined)}
@@ -755,9 +579,6 @@ export default function ProjectOSClient() {
           onTableCreated={tableCreated}
           onClose={() => setModal(null)}
         />
-      )}
-      {modal === "alerts" && permissions?.manage_alerts && (
-        <AlertSettingsModal lang={lang} isOpen onClose={() => setModal(null)} />
       )}
       {modal === "docs" && currentUser && selectedProject && (
         <APIDocumentationModal lang={lang} isOpen projectId={selectedProject.id} onClose={() => setModal(null)} />

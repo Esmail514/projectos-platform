@@ -8,6 +8,7 @@ import { savedSecret } from "./vault";
 import { sendTelegramAlert, sendDiscordAlert } from "./notifier";
 import { audit, check, InputError, putResource } from "./service";
 import { runFunction } from "./functions";
+import { syncAllActiveProjects } from "./analytics-sync";
 export function nextRun(cron: string) {
   try {
     if (cron.trim().split(/\s+/).length !== 5) throw Error();
@@ -158,8 +159,13 @@ export function validateJob(projectId: string, kind: string, name: string) {
       "Configure a connection first",
     );
 }
+const syncState = globalThis as typeof globalThis & { __projectosLastClickHouseSync?: number };
 export async function tick() {
   await processJobs();
+  if (Date.now() - (syncState.__projectosLastClickHouseSync ?? 0) > 120_000) {
+    syncState.__projectosLastClickHouseSync = Date.now();
+    await syncAllActiveProjects().catch(() => console.error("ClickHouse periodic sync failed"));
+  }
   const cpu = getSystemVitals().cpuUsage;
   for (const { id } of await prisma.project.findMany({ where: { status: "active" }, select: { id: true } })) {
     try {

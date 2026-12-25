@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FolderGit2, Search, Settings, SquareTerminal, Table2 } from "lucide-react";
+import { BarChart3, FolderGit2, Link2, Search, SquareTerminal, Table2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { type WorkspaceTab } from "@/components/Sidebar";
 import { type Language } from "@/lib/i18n";
@@ -23,33 +23,10 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
 
   const tabs: { id: WorkspaceTab; label: string }[] = useMemo(
     () => [
-      {
-        id: "overview",
-        label: ar ? "نظرة عامة على المشروع" : "Overview",
-      },
-      {
-        id: "operations",
-        label: ar ? "أدوات المشروع (النسخ، الفريق، المهام، الملفات)" : "Project Tools (Backups, Team, Jobs, Files)",
-      },
+      { id: "dashboards", label: ar ? "لوحة البيانات (ClickHouse)" : "Dashboards (ClickHouse)" },
       { id: "tables", label: ar ? "الجداول والبيانات" : "Tables & Data" },
       { id: "sql", label: ar ? "محرّر SQL" : "SQL Editor" },
-      { id: "database", label: ar ? "قاعدة البيانات" : "Database" },
-      {
-        id: "authentication",
-        label: ar ? "مستخدمو التطبيق" : "App Users",
-      },
-      { id: "storage", label: ar ? "مخزن الصور" : "Image Storage" },
-      { id: "functions", label: ar ? "توثيق واجهات API" : "REST API Docs" },
-      { id: "compute", label: ar ? "أداء الخادم" : "Server Resources" },
-      { id: "realtime", label: ar ? "البريد وحركة الطلبات" : "Email & Traffic" },
-      { id: "advisors", label: ar ? "فحص الجاهزية" : "Readiness Check" },
-      { id: "observability", label: ar ? "مراقبة الأداء والأخطاء" : "Monitoring & Errors" },
-      { id: "logs", label: ar ? "سجل النشاط" : "Activity Log" },
-      { id: "integrations", label: ar ? "التنبيهات والتكاملات" : "Alerts & Email Setup" },
-      {
-        id: "settings",
-        label: ar ? "الإعدادات ومفاتيح API" : "Settings & API Keys",
-      },
+      { id: "connect", label: ar ? "الربط والـ API" : "Connect & API" },
     ],
     [ar],
   );
@@ -98,10 +75,12 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
                   }}
                   className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-slate-200 hover:bg-cyber-card hover:text-white"
                 >
-                  {tab.id === "sql" ? (
+                  {tab.id === "dashboards" ? (
+                    <BarChart3 className="size-4 text-emerald-400" aria-hidden="true" />
+                  ) : tab.id === "sql" ? (
                     <SquareTerminal className="size-4 text-emerald-400" aria-hidden="true" />
-                  ) : tab.id === "settings" ? (
-                    <Settings className="size-4 text-emerald-400" aria-hidden="true" />
+                  ) : tab.id === "connect" ? (
+                    <Link2 className="size-4 text-emerald-400" aria-hidden="true" />
                   ) : (
                     <Table2 className="size-4 text-sky-400" aria-hidden="true" />
                   )}
