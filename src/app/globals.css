@@ -93,3 +93,19 @@ textarea {
   .studio-form label { @apply flex min-w-0 max-w-full flex-col gap-1.5 text-sm text-zinc-300; }
   .studio-row { @apply flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 py-3 text-sm [overflow-wrap:anywhere]; }
 }
+
+/* Executive PDF / Print styling */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #121212 !important;
+    color: #f4f4f5 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .rounded-xl {
+    break-inside: avoid;
+  }
+}

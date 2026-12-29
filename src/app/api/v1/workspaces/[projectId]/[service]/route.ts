@@ -62,14 +62,16 @@ async function handler(req: NextRequest, { params }: Context) {
     const q = req.nextUrl.searchParams;
     if (read) {
       switch (service) {
-        case "team":
-          return json({
-            members: await prisma.membership.findMany({
+        case "team": {
+          const [members, invites] = await Promise.all([
+            prisma.membership.findMany({
               where: { projectId },
               include: { user: { select: { name: true, email: true } } },
             }),
-            invites: await prisma.invitation.findMany({ where: { projectId } }),
-          });
+            prisma.invitation.findMany({ where: { projectId } }),
+          ]);
+          return json({ members, invites });
+        }
         case "backups":
           return json(
             await prisma.backup.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, take: 100 }),
@@ -81,39 +83,45 @@ async function handler(req: NextRequest, { params }: Context) {
               include: { organization: { select: { name: true } } },
             }),
           );
-        case "users":
-          return json({
-            users: await prisma.appUser.findMany({
+        case "users": {
+          const [users, authRes] = await Promise.all([
+            prisma.appUser.findMany({
               where: { projectId },
               select: { id: true, email: true, active: true, createdAt: true },
             }),
-            enabled: (await resources(projectId, "auth"))[0]?.data ?? false,
-          });
+            resources(projectId, "auth"),
+          ]);
+          return json({ users, enabled: authRes[0]?.data ?? false });
+        }
         case "schema":
           return json(await schemaHistory(projectId));
-        case "jobs":
-          return json({
-            tasks: await prisma.job.findMany({ where: { projectId }, orderBy: { name: "asc" } }),
-            policy: (await resources(projectId, "policy"))[0]?.data,
-            reports: (await resources(projectId, "report")).slice(0, 12),
-          });
+        case "jobs": {
+          const [tasks, policyRes, reportsRes] = await Promise.all([
+            prisma.job.findMany({ where: { projectId }, orderBy: { name: "asc" } }),
+            resources(projectId, "policy"),
+            resources(projectId, "report"),
+          ]);
+          return json({ tasks, policy: policyRes[0]?.data, reports: reportsRes.slice(0, 12) });
+        }
         case "report":
           check(hasPermission(user, "view_monitoring"), "Forbidden", 403);
           return json(await report(projectId));
         case "connections":
           return json({ available: available(projectId), history: await resources(projectId, "sync") });
-        case "posts":
-          return json({
-            posts: await prisma.post.findMany({
+        case "posts": {
+          const [posts, count, feedback, drafts] = await Promise.all([
+            prisma.post.findMany({
               where: { projectId },
               include: { metrics: true },
               orderBy: { publishedAt: "desc" },
               take: 200,
             }),
-            count: await prisma.post.count({ where: { projectId } }),
-            feedback: await resources(projectId, "feedback"),
-            drafts: await resources(projectId, "draft"),
-          });
+            prisma.post.count({ where: { projectId } }),
+            resources(projectId, "feedback"),
+            resources(projectId, "draft"),
+          ]);
+          return json({ posts, count, feedback, drafts });
+        }
         case "file": {
           const id = q.get("id");
           if (id) {

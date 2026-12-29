@@ -31,9 +31,16 @@ export function clickhouseConfigured(): boolean {
   return getClickHouseConfig() !== null;
 }
 
+let cachedAuthKey = "";
+let cachedAuthHeader = "";
+
 function authHeaders(config: ClickHouseConfig): Record<string, string> {
-  const token = Buffer.from(`${config.user}:${config.password}`).toString("base64");
-  return { Authorization: `Basic ${token}` };
+  const key = `${config.user}:${config.password}`;
+  if (key !== cachedAuthKey) {
+    cachedAuthKey = key;
+    cachedAuthHeader = `Basic ${Buffer.from(key).toString("base64")}`;
+  }
+  return { Authorization: cachedAuthHeader };
 }
 
 function buildUrl(
@@ -239,17 +246,22 @@ export async function clickhouseDiagnostics(): Promise<ClickHouseDiagnostics> {
   }
 }
 
-const schemaState = globalThis as typeof globalThis & { __projectosChSchemaDb?: string };
+const schemaState = globalThis as typeof globalThis & {
+  __projectosChSchemaDb?: string;
+  __projectosChSchemaPromise?: Promise<void>;
+};
 
 export async function ensureClickHouseSchema(force = false): Promise<void> {
   const config = getClickHouseConfig();
   if (!config) throw new Error("ClickHouse is not configured");
   if (!force && schemaState.__projectosChSchemaDb === config.database) return;
+  if (!force && schemaState.__projectosChSchemaPromise) return schemaState.__projectosChSchemaPromise;
 
-  const db = config.database;
-  await clickhouseExec(`CREATE DATABASE IF NOT EXISTS ${db}`, undefined, { includeDatabase: false });
+  const task = (async () => {
+    const db = config.database;
+    await clickhouseExec(`CREATE DATABASE IF NOT EXISTS ${db}`, undefined, { includeDatabase: false });
 
-  const statements = [
+    const statements = [
     `CREATE TABLE IF NOT EXISTS ${db}.analytics_http_requests (
       project_id String,
       request_id String,
@@ -465,8 +477,14 @@ export async function ensureClickHouseSchema(force = false): Promise<void> {
     ORDER BY (project_id, started_at)`,
   ];
 
-  for (const statement of statements) {
-    await clickhouseExec(statement);
-  }
-  schemaState.__projectosChSchemaDb = config.database;
+    for (const statement of statements) {
+      await clickhouseExec(statement);
+    }
+    schemaState.__projectosChSchemaDb = config.database;
+  })().finally(() => {
+    schemaState.__projectosChSchemaPromise = undefined;
+  });
+
+  schemaState.__projectosChSchemaPromise = task;
+  return task;
 }

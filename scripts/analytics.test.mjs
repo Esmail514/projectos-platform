@@ -63,6 +63,18 @@ test("traffic classification separates attack probes, bots, local tests, port pr
   );
   assert.equal(
     classifyTraffic({
+      pathClean: "/wp-json/batch/v1",
+      userAgent: "Mozilla/5.0",
+      isLocalTest: false,
+      isNonStandardPort: false,
+      isHosting: false,
+      isTor: false,
+      statusCode: 200,
+    }),
+    "attack_probe",
+  );
+  assert.equal(
+    classifyTraffic({
       pathClean: "/robots.txt",
       userAgent: "Mozilla/5.0",
       isLocalTest: false,

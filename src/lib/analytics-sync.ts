@@ -15,14 +15,15 @@ import {
   type CleanSession,
   type CleanVisitor,
 } from "./analytics-clean";
-import { clickhouseConfigured, clickhouseInsert, ensureClickHouseSchema } from "./clickhouse";
+import { clickhouseConfigured, clickhouseInsert, clickhouseQuery, ensureClickHouseSchema } from "./clickhouse";
+import { analyticsCacheVersion, bumpCacheVersion, cacheGet, cacheKey, cacheSet } from "./cache";
 
 export interface SyncRunSummary {
   projectId: string;
   syncId: string;
   startedAt: string;
   durationMs: number;
-  status: "ok" | "error";
+  status: "ok" | "error" | "skipped";
   rawRows: number;
   cleanRows: number;
   noiseRows: number;
@@ -35,6 +36,7 @@ export interface SyncRunSummary {
 
 const syncLocks = globalThis as typeof globalThis & { __projectosChSyncLocks?: Map<string, Promise<SyncRunSummary>> };
 const activeSyncs = (syncLocks.__projectosChSyncLocks ??= new Map());
+const SYNC_FINGERPRINT_TTL_MS = 24 * 60 * 60 * 1000;
 
 function parseRecordData(raw: string): Record<string, unknown> {
   try {
@@ -45,10 +47,34 @@ function parseRecordData(raw: string): Record<string, unknown> {
   }
 }
 
-export function syncProjectToClickHouse(projectId: string): Promise<SyncRunSummary> {
+async function computeProjectDataFingerprint(projectId: string): Promise<string> {
+  const [recordAgg, tableAgg, nativeTables] = await Promise.all([
+    prisma.$queryRaw<{ cnt: number; max_upd: Date | null }[]>`
+      SELECT count(*)::int AS cnt, max(r."updatedAt") AS max_upd
+      FROM "RecordRow" r
+      INNER JOIN "TableSchema" t ON t."id" = r."tableId"
+      WHERE t."projectId" = ${projectId}
+    `,
+    prisma.$queryRaw<{ cnt: number; max_upd: Date | null }[]>`
+      SELECT count(*)::int AS cnt, max("updatedAt") AS max_upd
+      FROM "TableSchema"
+      WHERE "projectId" = ${projectId}
+    `,
+    listProjectTables(projectId).catch(() => []),
+  ]);
+  const r = recordAgg[0];
+  const t = tableAgg[0];
+  const nativeSig = nativeTables.map((n) => `${n.name}:${n.rowCount}:${n.columns.length}`).join(",");
+  return `r=${r?.cnt ?? 0}:${r?.max_upd ? new Date(r.max_upd).getTime() : 0}|t=${t?.cnt ?? 0}:${t?.max_upd ? new Date(t.max_upd).getTime() : 0}|n=${nativeSig}`;
+}
+
+export function syncProjectToClickHouse(
+  projectId: string,
+  options?: { force?: boolean },
+): Promise<SyncRunSummary> {
   const existing = activeSyncs.get(projectId);
   if (existing) return existing;
-  const promise = runSync(projectId).finally(() => activeSyncs.delete(projectId));
+  const promise = runSync(projectId, options?.force !== false).finally(() => activeSyncs.delete(projectId));
   activeSyncs.set(projectId, promise);
   return promise;
 }
@@ -73,7 +99,7 @@ function detectCanonicalHost(rawRequests: { data: Record<string, unknown> }[]): 
   return top;
 }
 
-async function runSync(projectId: string): Promise<SyncRunSummary> {
+async function runSync(projectId: string, force = true): Promise<SyncRunSummary> {
   const syncId = randomUUID();
   const startedMs = Date.now();
   const startedAt = new Date(startedMs).toISOString().replace("T", " ").replace("Z", "");
@@ -84,16 +110,49 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
 
   await ensureClickHouseSchema();
 
-  const tables = await prisma.tableSchema.findMany({
-    where: { projectId },
-    include: {
-      columns: { select: { name: true, type: true } },
-      records: { select: { id: true, data: true, createdAt: true } },
-    },
-    orderBy: { name: "asc" },
-  });
+  const fingerprintKey = cacheKey("ch", "sync-fp", projectId);
+  const fingerprint = await computeProjectDataFingerprint(projectId);
+  if (!force) {
+    const lastFingerprint = await cacheGet<string>(fingerprintKey);
+    if (lastFingerprint && lastFingerprint === fingerprint) {
+      const existingRun = await clickhouseQuery<Record<string, unknown>>(
+        `SELECT sync_id, started_at, raw_rows, clean_rows, noise_rows, duplicates_removed, issues_fixed
+         FROM analytics_sync_runs
+         WHERE project_id = {projectId:String} AND status = 'ok'
+         ORDER BY started_at DESC LIMIT 1`,
+        { projectId },
+      ).catch(() => []);
+      if (existingRun.length > 0) {
+        const last = existingRun[0];
+        return {
+          projectId,
+          syncId: String(last.sync_id || syncId),
+          startedAt: String(last.started_at || startedAt),
+          durationMs: Date.now() - startedMs,
+          status: "skipped",
+          rawRows: Number(last.raw_rows ?? 0),
+          cleanRows: Number(last.clean_rows ?? 0),
+          noiseRows: Number(last.noise_rows ?? 0),
+          duplicatesRemoved: Number(last.duplicates_removed ?? 0),
+          issuesFixed: Number(last.issues_fixed ?? 0),
+          sourceTables: [],
+          issueBreakdown: {},
+        };
+      }
+    }
+  }
 
-  const nativeTables = await listProjectTables(projectId).catch(() => []);
+  const [tables, nativeTables] = await Promise.all([
+    prisma.tableSchema.findMany({
+      where: { projectId },
+      include: {
+        columns: { select: { name: true, type: true } },
+        records: { select: { id: true, data: true, createdAt: true } },
+      },
+      orderBy: { name: "asc" },
+    }),
+    listProjectTables(projectId).catch(() => []),
+  ]);
   const byName = new Map(tables.map((t) => [t.name, t]));
   const sourceTables: string[] = [];
   const issueTotals: Record<string, number> = {};
@@ -132,6 +191,8 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
   };
 
   try {
+    const insertPromises: Promise<void>[] = [];
+
     // 1. Sessions first (establishes botSessionIds and botVisitorIds for events/visitors)
     let cleanSessions: CleanSession[] = [];
     const sessTable = byName.get("visitor_sessions");
@@ -164,7 +225,7 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       duplicatesRemoved += deduped.duplicatesRemoved;
       issuesFixed += sessFixed;
       mergeIssues(sessIssues);
-      await clickhouseInsert("analytics_sessions", cleanSessions as unknown as Record<string, unknown>[]);
+      insertPromises.push(clickhouseInsert("analytics_sessions", cleanSessions as unknown as Record<string, unknown>[]));
       profiles.push({
         project_id: projectId,
         table_name: "visitor_sessions",
@@ -202,7 +263,9 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       duplicatesRemoved += deduped.duplicatesRemoved;
       issuesFixed += reqFixed;
       mergeIssues(reqIssues);
-      await clickhouseInsert("analytics_http_requests", cleanRequests as unknown as Record<string, unknown>[]);
+      insertPromises.push(
+        clickhouseInsert("analytics_http_requests", cleanRequests as unknown as Record<string, unknown>[]),
+      );
       profiles.push({
         project_id: projectId,
         table_name: "http_requests",
@@ -250,7 +313,7 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       duplicatesRemoved += deduped.duplicatesRemoved;
       issuesFixed += evFixed;
       mergeIssues(evIssues);
-      await clickhouseInsert("analytics_events", cleanEvents as unknown as Record<string, unknown>[]);
+      insertPromises.push(clickhouseInsert("analytics_events", cleanEvents as unknown as Record<string, unknown>[]));
       profiles.push({
         project_id: projectId,
         table_name: "visitor_events",
@@ -292,7 +355,7 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       noiseRows += visNoise;
       duplicatesRemoved += deduped.duplicatesRemoved;
       mergeIssues(visIssues);
-      await clickhouseInsert("analytics_visitors", cleanVisitors as unknown as Record<string, unknown>[]);
+      insertPromises.push(clickhouseInsert("analytics_visitors", cleanVisitors as unknown as Record<string, unknown>[]));
       profiles.push({
         project_id: projectId,
         table_name: "visitors",
@@ -327,7 +390,7 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       rawRows += parsed.length;
       cleanRows += cleanContacts.length;
       duplicatesRemoved += deduped.duplicatesRemoved;
-      await clickhouseInsert("analytics_contacts", cleanContacts as unknown as Record<string, unknown>[]);
+      insertPromises.push(clickhouseInsert("analytics_contacts", cleanContacts as unknown as Record<string, unknown>[]));
       profiles.push({
         project_id: projectId,
         table_name: "contact_submissions",
@@ -396,7 +459,8 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
       });
     }
 
-    await clickhouseInsert("analytics_table_profiles", profiles);
+    insertPromises.push(clickhouseInsert("analytics_table_profiles", profiles));
+    await Promise.all(insertPromises);
 
     const durationMs = Date.now() - startedMs;
     await clickhouseInsert("analytics_sync_runs", [
@@ -415,6 +479,11 @@ async function runSync(projectId: string): Promise<SyncRunSummary> {
         issue_breakdown_json: JSON.stringify(issueTotals),
         error_message: "",
       },
+    ]);
+
+    await Promise.all([
+      cacheSet(fingerprintKey, fingerprint, SYNC_FINGERPRINT_TTL_MS),
+      bumpCacheVersion(analyticsCacheVersion(projectId)),
     ]);
 
     return {
@@ -465,7 +534,7 @@ export async function syncAllActiveProjects(): Promise<void> {
     select: { id: true },
   });
   for (const project of projects) {
-    await syncProjectToClickHouse(project.id).catch((err) => {
+    await syncProjectToClickHouse(project.id, { force: false }).catch((err) => {
       console.error("ClickHouse sync failed for project", project.id, err instanceof Error ? err.message : "");
     });
   }

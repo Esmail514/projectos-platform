@@ -14,22 +14,28 @@ import { bumpCacheVersion, invalidateUserCache, projectCacheVersion } from "@/li
 const noStore = { "Cache-Control": "private, no-store" };
 const fail = (status = 400, error = "Check credentials or invitation") =>
   NextResponse.json({ error }, { status, headers: noStore });
-async function account(req: NextRequest) {
+async function account(req: NextRequest, withSecrets = false) {
   const token = getBearerToken(req) ?? req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token || req.headers.has("x-api-key") || req.headers.has("apikey")) return;
   const auth = await requireUser(req, undefined, { human: true });
   if (auth.error || auth.user.keyType) return;
-  const user = await prisma.user.findUnique({ where: { id: auth.user.id } });
+  const user = await prisma.user.findUnique({
+    where: { id: auth.user.id },
+    select: withSecrets
+      ? { id: true, email: true, passwordHash: true, otpSecret: true, otpPending: true, lastOtpStep: true }
+      : { id: true, email: true, otpSecret: true },
+  });
   if (!user) return;
   return { user, hash: digest(token) };
 }
 export async function GET(req: NextRequest) {
-  const result = await account(req);
+  const result = await account(req, false);
   if (!result) return fail(401);
   const { user, hash } = result;
   const [sessions, invitations] = await Promise.all([
     prisma.session.findMany({
       where: { userId: user.id, expiresAt: { gt: new Date() } },
+      select: { id: true, token: true, device: true, createdAt: true, expiresAt: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.invitation.findMany({
@@ -53,9 +59,17 @@ export async function GET(req: NextRequest) {
   );
 }
 export async function POST(req: NextRequest) {
-  const result = await account(req);
+  const result = await account(req, true);
   if (!result) return fail(401);
   const { user, hash } = result;
+  const fullUser = user as {
+    id: string;
+    email: string;
+    passwordHash: string;
+    otpSecret: string | null;
+    otpPending: string | null;
+    lastOtpStep: bigint | null;
+  };
   const { action, id, password, otp } = (await req.json().catch(() => ({}))) ?? {};
   if (action === "revoke" && typeof id === "string") {
     const target = await prisma.session.findFirst({
@@ -103,42 +117,42 @@ export async function POST(req: NextRequest) {
     await invalidateUserCache(user.id);
   } else {
     if (
-      throttled(user.id) ||
+      throttled(fullUser.id) ||
       typeof password !== "string" ||
       password.length > 256 ||
-      !(await verifyPassword(password, user.passwordHash))
+      !(await verifyPassword(password, fullUser.passwordHash))
     )
       return fail(403);
-    if (action === "setup" && !user.otpSecret) {
-      const totp = authenticator(user.email);
-      await prisma.user.update({ where: { id: user.id }, data: { otpPending: seal(totp.secret.base32, user.id) } });
+    if (action === "setup" && !fullUser.otpSecret) {
+      const totp = authenticator(fullUser.email);
+      await prisma.user.update({ where: { id: fullUser.id }, data: { otpPending: seal(totp.secret.base32, fullUser.id) } });
       return NextResponse.json({ secret: totp.secret.base32 }, { headers: { "Cache-Control": "no-store" } });
     }
     const enable = action === "enable";
     let lastOtpStep: bigint | null = null;
     if (enable) {
-      if (user.otpSecret || !user.otpPending || typeof otp !== "string") return fail();
+      if (fullUser.otpSecret || !fullUser.otpPending || typeof otp !== "string") return fail();
       const now = Date.now();
-      const delta = authenticator(user.email, unseal(user.otpPending, user.id)).validate({
+      const delta = authenticator(fullUser.email, unseal(fullUser.otpPending, fullUser.id)).validate({
         token: otp,
         window: 1,
         timestamp: now,
       });
       if (delta === null) return fail();
       lastOtpStep = BigInt(Math.floor(now / 30000) + delta);
-    } else if (action !== "disable" || !(await verifyOtp(user, otp))) return fail();
+    } else if (action !== "disable" || !(await verifyOtp(fullUser, otp))) return fail();
     const deletedTokens = await prisma.$transaction(async (tx) => {
       const others = await tx.session.findMany({
-        where: { userId: user.id, token: { not: hash } },
+        where: { userId: fullUser.id, token: { not: hash } },
         select: { token: true },
       });
       await tx.user.update({
-        where: { id: user.id, otpPending: user.otpPending, otpSecret: user.otpSecret },
-        data: { otpSecret: enable ? user.otpPending : null, otpPending: null, lastOtpStep },
+        where: { id: fullUser.id, otpPending: fullUser.otpPending, otpSecret: fullUser.otpSecret },
+        data: { otpSecret: enable ? fullUser.otpPending : null, otpPending: null, lastOtpStep },
       });
-      await tx.session.deleteMany({ where: { userId: user.id, token: { not: hash } } });
+      await tx.session.deleteMany({ where: { userId: fullUser.id, token: { not: hash } } });
       await tx.auditLog.create({
-        data: { actorId: user.id, target: user.email, action: enable ? "MFA_ENABLE" : "MFA_DISABLE" },
+        data: { actorId: fullUser.id, target: fullUser.email, action: enable ? "MFA_ENABLE" : "MFA_DISABLE" },
       });
       return others.map((s) => s.token);
     });

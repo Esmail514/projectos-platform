@@ -20,6 +20,7 @@ interface SidebarProps {
   currentUser: User;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onPrefetchTab?: (tab: WorkspaceTab) => void;
 }
 
 interface SidebarItem {
@@ -30,7 +31,7 @@ interface SidebarItem {
   badge?: string;
 }
 
-export function Sidebar({ lang, activeTab, currentUser, collapsed, onToggleCollapse }: SidebarProps) {
+export function Sidebar({ lang, activeTab, currentUser, collapsed, onToggleCollapse, onPrefetchTab }: SidebarProps) {
   const ar = lang === "ar";
   const permissions = currentUser.permissions;
 
@@ -64,7 +65,7 @@ export function Sidebar({ lang, activeTab, currentUser, collapsed, onToggleColla
   return (
     <aside
       aria-label={ar ? "قائمة المشروع" : "Project navigation"}
-      className={`min-w-0 border-b border-cyber-border bg-cyber-dark transition-[width] duration-200 ease-out lg:flex lg:shrink-0 lg:flex-col lg:justify-between lg:border-b-0 lg:border-e ${
+      className={`hidden min-w-0 border-b border-cyber-border bg-cyber-dark transition-[width] duration-200 ease-out lg:sticky lg:top-[3.125rem] lg:flex lg:h-[calc(100dvh-3.125rem)] lg:shrink-0 lg:flex-col lg:justify-between lg:border-b-0 lg:border-e print:hidden ${
         collapsed ? "lg:w-14" : "lg:w-60"
       }`}
     >
@@ -80,11 +81,13 @@ export function Sidebar({ lang, activeTab, currentUser, collapsed, onToggleColla
             <a
               key={id}
               href={`#${id}`}
+              onMouseEnter={() => onPrefetchTab?.(id)}
+              onFocus={() => onPrefetchTab?.(id)}
               title={collapsed ? label : undefined}
               aria-current={active ? "page" : undefined}
-              className={`group relative flex min-h-10 shrink-0 items-center rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors duration-150 ${
+              className={`group relative flex min-h-10 shrink-0 items-center rounded-lg border px-2.5 py-2 text-[13px] font-medium transition-colors duration-150 ${
                 collapsed ? "lg:justify-center lg:px-0" : "gap-3"
-              } ${active ? "bg-[#252525] text-white" : "text-zinc-400 hover:bg-[#1D1D1D] hover:text-zinc-100"}`}
+              } ${active ? "border-emerald-500/25 bg-emerald-500/10 text-white" : "border-transparent text-zinc-400 hover:bg-[#1D1D1D] hover:text-zinc-100"}`}
             >
               <span className="relative grid size-5 shrink-0 place-items-center">
                 <Icon

@@ -39,9 +39,6 @@ export async function GET(req: NextRequest, { params }: Context) {
     const auth = await requireUser(req, undefined, { projectId, human: true });
     if (auth.error) return auth.error;
 
-    const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
-    if (!project) return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
-
     if (auth.user.allowedTables) return NextResponse.json({ success: true, keys: [] });
     const keys = await prisma.projectApiKey.findMany({
       where: activeKeys(projectId),

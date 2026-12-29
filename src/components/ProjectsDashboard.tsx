@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { Activity, ChevronLeft, ChevronRight, Compass, Flame, FolderGit2, Search, Shield, Star } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, Compass, Database, FolderGit2, Layers, Plus, Search, Shield, ShieldAlert, Star, Table2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { ShimmerProjectRows } from "@/components/Shimmer";
+import { Sparkline } from "@/components/analytics/Charts";
+import type { ProjectSummaryMetric } from "@/app/api/v1/projects/summary/route";
 import { type Language, translations } from "@/lib/i18n";
 import type { Project, User } from "@/types";
 
@@ -122,7 +124,7 @@ export function ProjectsDashboard({
   const labels = copy[lang];
   const formId = useId();
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused" | "archived">("all");
   const [page, setPage] = useState(0);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -132,6 +134,23 @@ export function ProjectsDashboard({
   const [dbType, setDbType] = useState("postgresql");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{
+    totals: { projects: number; tables: number; records: number; cleanVisits7d: number; noiseVisits7d: number; contacts: number };
+    byProject: Record<string, ProjectSummaryMetric>;
+  } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v1/projects/summary", { signal: controller.signal, cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((out) => {
+        if (!controller.signal.aborted && out?.totals) {
+          setSummary({ totals: out.totals, byProject: out.byProject ?? {} });
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [projects.length]);
 
   useEffect(() => {
     try {
@@ -251,43 +270,96 @@ export function ProjectsDashboard({
 
   const PrevIcon = lang === "ar" ? ChevronRight : ChevronLeft;
   const NextIcon = lang === "ar" ? ChevronLeft : ChevronRight;
-  const canOpenAdmin =
-    currentUser?.permissions?.manage_users ||
-    currentUser?.permissions?.view_monitoring ||
-    currentUser?.permissions?.manage_alerts;
-  const adminTab: "usersControl" | "logs" | "settings" = currentUser?.permissions?.manage_users
-    ? "usersControl"
-    : currentUser?.permissions?.view_monitoring
-      ? "logs"
-      : "settings";
+  const canOpenAdmin = currentUser?.permissions?.manage_users === true;
+  const adminTab = "usersControl" as const;
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 pb-12 pt-6 sm:pt-12">
-      <header className="space-y-1.5">
-        <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
-          <span className="bg-gradient-to-r from-amber-300 to-amber-500 bg-clip-text text-transparent">
-            {labels.hello}{" "}
-          </span>
-          <span className="bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 bg-clip-text text-transparent">
-            <bdi>{firstName}</bdi>
-          </span>
-        </h1>
-        <p className="text-xl font-normal text-zinc-400">{labels.welcomeBack}</p>
+    <div className="mx-auto w-full max-w-5xl space-y-8 pb-12 pt-5 sm:pt-10">
+      <header className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-1.5">
+            <h1 className="text-balance text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+              <span>{labels.hello} </span>
+              <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-teal-300 bg-clip-text text-transparent">
+                <bdi>{firstName}</bdi>
+              </span>
+            </h1>
+            <p className="text-base font-normal text-zinc-400 sm:text-lg">{labels.welcomeBack}</p>
+          </div>
+          {canCreateProject && (
+            <button
+              type="button"
+              onClick={() => openCreateModal()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              {t.createProject}
+            </button>
+          )}
+        </div>
+
+        {/* Executive Overview KPI Strip across all projects */}
+        {summary && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[#17181B] p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <FolderGit2 className="size-3.5 text-emerald-400" aria-hidden="true" />
+                {lang === "ar" ? "المشاريع والجداول" : "Projects & Tables"}
+              </p>
+              <p className="mt-1.5 flex items-baseline gap-2 text-2xl font-bold tabular-nums text-white">
+                <span>{summary.totals.projects}</span>
+                <span className="text-xs font-normal text-zinc-400">
+                  · {summary.totals.tables} {lang === "ar" ? "جدول" : "tables"}
+                </span>
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/[0.08] bg-[#17181B] p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <Database className="size-3.5 text-sky-400" aria-hidden="true" />
+                {lang === "ar" ? "إجمالي السجلات" : "Total Records"}
+              </p>
+              <p dir="ltr" className="mt-1.5 w-fit text-2xl font-bold tabular-nums text-sky-300">
+                {summary.totals.records.toLocaleString("en-US")}
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                <Activity className="size-3.5 text-emerald-400" aria-hidden="true" />
+                {lang === "ar" ? "زيارات نظيفة (7 أيام)" : "Clean Visits (7d)"}
+              </p>
+              <p dir="ltr" className="mt-1.5 w-fit text-2xl font-bold tabular-nums text-emerald-300">
+                {summary.totals.cleanVisits7d.toLocaleString("en-US")}
+              </p>
+            </div>
+            <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                <ShieldAlert className="size-3.5 text-rose-400" aria-hidden="true" />
+                {lang === "ar" ? "ضوضاء وهجمات معزولة (7 أيام)" : "Blocked Noise (7d)"}
+              </p>
+              <p className="mt-1.5 flex items-baseline gap-2 text-2xl font-bold tabular-nums text-rose-300">
+                <span dir="ltr">{summary.totals.noiseVisits7d.toLocaleString("en-US")}</span>
+                <span className="text-xs font-normal text-zinc-400">
+                  · {summary.totals.contacts} {lang === "ar" ? "رسالة" : "leads"}
+                </span>
+              </p>
+            </div>
+          </div>
+        )}
       </header>
 
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10">
-        {/* Left column: Get started & templates (Firebase Console style) */}
-        <section className="space-y-7">
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-10">
+        {/* Start column: Get started & templates */}
+        <section className="space-y-6">
           <div className="space-y-3">
             <h2 className="text-sm font-medium text-zinc-300">{labels.getStarted}</h2>
             {canCreateProject ? (
               <button
                 type="button"
                 onClick={() => openCreateModal()}
-                className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#1B1B1B] px-5 py-5 text-start transition-colors duration-150 hover:border-white/[0.18] hover:bg-[#222222]"
+                className="flex w-full items-center gap-4 rounded-xl border border-emerald-500/25 bg-[#17191A] px-5 py-5 text-start transition-colors duration-150 hover:border-emerald-400/50 hover:bg-[#1C2120]"
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-lg text-amber-400">
-                  <Flame className="size-7 fill-amber-500/20" aria-hidden="true" />
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-400">
+                  <Layers className="size-5" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium text-white">{labels.createCardTitle}</span>
@@ -321,9 +393,9 @@ export function ProjectsDashboard({
                       dbType: "postgresql",
                     })
                   }
-                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"
+                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#16171A] px-5 py-4 text-start transition-colors duration-150 hover:border-sky-400/35 hover:bg-[#1B1D22]"
                 >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-orange-500/35 bg-orange-500/10 text-orange-400">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-sky-400/30 bg-sky-500/10 text-sky-400">
                     <Compass className="size-5" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -355,9 +427,9 @@ export function ProjectsDashboard({
                 <button
                   type="button"
                   onClick={() => onOpenPlatformTab(adminTab)}
-                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-white/[0.16] hover:bg-[#1D1D1D]"
+                  className="flex w-full items-center gap-4 rounded-xl border border-white/[0.08] bg-[#16171A] px-5 py-4 text-start transition-colors duration-150 hover:border-emerald-400/35 hover:bg-[#1B1F1E]"
                 >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-orange-500/35 bg-orange-500/10 text-orange-400">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-emerald-400/30 bg-emerald-500/10 text-emerald-400">
                     <Shield className="size-5" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -395,7 +467,7 @@ export function ProjectsDashboard({
                 aria-label={labels.filterAll}
                 value={statusFilter}
                 onChange={(event) => {
-                  setStatusFilter(event.target.value as "all" | "active" | "paused");
+                  setStatusFilter(event.target.value as "all" | "active" | "paused" | "archived");
                   setPage(0);
                 }}
                 className="min-h-8 rounded-full border border-white/[0.1] bg-[#262626] px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20"
@@ -429,28 +501,70 @@ export function ProjectsDashboard({
               <ul className="space-y-2">
                 {pageItems.map((project) => {
                   const starred = favorites.includes(project.id);
+                  const metric = summary?.byProject[project.id];
+                  const hasSpark = Boolean(metric?.sparkline7d.some((v) => v > 0));
                   return (
                     <li key={project.id}>
-                      <div className="group flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#141414] px-4 py-3 transition-colors duration-150 hover:border-white/[0.14] hover:bg-[#1E1E1E]">
+                      <div className="group flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#141414] px-4 py-3 transition-colors duration-150 hover:border-emerald-500/35 hover:bg-[#1E1E1E]">
                         <button
                           type="button"
                           onClick={() => onSelectProject(project)}
                           className="flex min-w-0 flex-1 items-center gap-3.5 text-start"
                         >
-                          <span className="grid size-8 shrink-0 place-items-center text-zinc-400 transition-colors group-hover:text-sky-400">
-                            <Flame className="size-5" aria-hidden="true" />
+                          <span
+                            className={`grid size-9 shrink-0 place-items-center rounded-lg border text-xs font-bold uppercase transition-colors ${
+                              project.environment === "production"
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 group-hover:bg-emerald-500/20"
+                                : "border-white/[0.08] bg-white/[0.04] text-zinc-300 group-hover:border-emerald-500/30 group-hover:text-emerald-300"
+                            }`}
+                          >
+                            {project.name.trim().slice(0, 2)}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span
-                              className="block truncate text-sm font-medium text-sky-400 group-hover:text-sky-300"
-                              dir="auto"
-                            >
-                              {project.name}
+                            <span className="flex items-center gap-2">
+                              <span
+                                className="block truncate text-sm font-semibold text-white group-hover:text-emerald-300"
+                                dir="auto"
+                              >
+                                {project.name}
+                              </span>
+                              <span
+                                className={`hidden rounded-full px-2 py-0.5 font-mono text-[9px] font-semibold uppercase sm:inline ${
+                                  project.environment === "production"
+                                    ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "bg-white/[0.06] text-zinc-400"
+                                }`}
+                              >
+                                {project.environment ?? "dev"}
+                              </span>
                             </span>
-                            <span className="block truncate font-mono text-xs text-zinc-400" dir="ltr">
-                              {project.slug}
+                            <span className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                              <span className="truncate font-mono" dir="ltr">
+                                {project.slug}
+                              </span>
+                              {metric && (
+                                <>
+                                  <span className="inline-flex items-center gap-1 tabular-nums">
+                                    <Table2 className="size-3 text-sky-400/80" aria-hidden="true" />
+                                    {metric.tablesCount}
+                                  </span>
+                                  <span className="tabular-nums text-zinc-300">
+                                    {metric.recordsCount.toLocaleString("en-US")} {lang === "ar" ? "سجل" : "rows"}
+                                  </span>
+                                  {metric.cleanVisits7d > 0 && (
+                                    <span className="tabular-nums text-emerald-300">
+                                      {metric.cleanVisits7d.toLocaleString("en-US")} {lang === "ar" ? "زيارة" : "hits"}
+                                    </span>
+                                  )}
+                                </>
+                              )}
                             </span>
                           </span>
+                          {hasSpark && metric && (
+                            <span className="hidden w-20 shrink-0 sm:block">
+                              <Sparkline values={metric.sparkline7d} height={24} color="#3ECF8E" />
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"

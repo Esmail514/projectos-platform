@@ -30,6 +30,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: false,
   poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ["lucide-react"],
+  },
   serverExternalPackages: ["@prisma/client", "prisma", "pg", "mysql2", "quickjs-emscripten"],
   async headers() {
     return [

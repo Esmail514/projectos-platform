@@ -34,9 +34,6 @@ export async function handleProjectSql(
       if (typeof sql !== "string" || !sql.trim() || sql.length > 10_000) {
         return NextResponse.json({ error: "Enter an SQL query of up to 10,000 characters." }, { status: 400 });
       }
-      if (!(await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } }))) {
-        return NextResponse.json({ error: "Project not found." }, { status: 404 });
-      }
       const output = await runProjectDatabase<{ results: unknown[] }>(projectId, { action: "sql", sql });
       if (!/^\s*(SELECT|EXPLAIN)\b/i.test(sql) || /;\s*\S/.test(sql)) {
         await prisma.auditLog.create({

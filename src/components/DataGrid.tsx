@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Copy, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Lock, Maximize2, Minimize2, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { DataTools } from "./DataTools";
 import { Modal } from "@/components/Modal";
 import { ShimmerTableRows } from "@/components/Shimmer";
+import { useToast } from "@/components/ToastProvider";
 import { type Language, translations } from "@/lib/i18n";
 import type { Project, TableSchema, User } from "@/types";
 
@@ -13,6 +14,7 @@ interface Props {
   project: Project;
   table: TableSchema;
   currentUser?: User | null;
+  onSchemaUpdated?: (table: TableSchema) => void;
 }
 
 type Row = { id: string } & Record<string, unknown>;
@@ -79,11 +81,26 @@ function displayValue(value: unknown, lang: Language) {
   return String(value);
 }
 
-export function DataGrid({ lang, project, table, currentUser }: Props) {
+export function DataGrid({ lang, project, table, currentUser, onSchemaUpdated }: Props) {
   const t = translations[lang];
   const labels = copy[lang];
+  const { notify } = useToast();
   const [page, setPage] = useState<{ offset: number; rows: Row[]; total: number } | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
+  const [inlineCell, setInlineCell] = useState<{ rowId: string; colName: string; value: string } | null>(null);
+  const [showSchemaModal, setShowSchemaModal] = useState(false);
+  const [schemaBusy, setSchemaBusy] = useState(false);
+  const [schemaErr, setSchemaErr] = useState<string | null>(null);
+  const [focusMode, setFocusMode] = useState(false);
+
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusMode(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode]);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("createdAt");
   const [dir, setDir] = useState("desc");
@@ -100,7 +117,7 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
   }
   useEffect(() => {
     if (!live) return;
-    const events = new EventSource("/api/v1/workspaces/" + project.id + "/events");
+    const events = new EventSource("/api/v1/workspaces/" + encodeURIComponent(project.id) + "/events");
     events.onmessage = () => setRefresh((v) => v + 1);
     return () => events.close();
   }, [project.id, live]);
@@ -117,8 +134,10 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
 
   const canWrite = currentUser?.permissions?.write_records === true;
   const canDelete = currentUser?.permissions?.delete_records === true;
+  const canManageSchema = currentUser?.permissions?.manage_schema === true;
   const apiEndpoint = `/api/v1/projects/${encodeURIComponent(project.id)}/${encodeURIComponent(table.name)}`;
-  const rows = page?.offset === offset ? page.rows : [];
+  // Keep previous rows visible while fetching the next page/filter so the grid never flashes empty.
+  const rows = page?.rows ?? [];
   const total = page?.total ?? 0;
   const hasNextPage = offset + PAGE_SIZE < total;
 
@@ -234,8 +253,10 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
         else setMutationError(response.status < 500 && result?.error ? result.error : labels.createError);
         return;
       }
+      const wasEditing = Boolean(editing);
       setShowAddModal(false);
-      setOffset(0);
+      setEditing(null);
+      if (!wasEditing) setOffset(0);
       requestRefresh();
     } catch {
       setMutationError(labels.createError);
@@ -270,17 +291,78 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
     try {
       await navigator.clipboard.writeText(new URL(apiEndpoint, window.location.origin).href);
       setCopyStatus("copied");
+      notify(t.copied);
     } catch {
       setCopyStatus("error");
     }
     copyTimer.current = setTimeout(() => setCopyStatus(null), 2500);
   };
 
+  const commitInlineCell = async (row: Row, col: TableSchema["columns"][number], rawValue: string) => {
+    setInlineCell(null);
+    let parsed: unknown = rawValue;
+    if (rawValue === "") parsed = null;
+    else if (col.type === "number") {
+      const n = Number(rawValue);
+      if (!Number.isFinite(n)) {
+        notify(ar ? "أدخل رقماً صالحاً." : "Enter a valid number.", "error");
+        return;
+      }
+      parsed = n;
+    } else if (col.type === "boolean") {
+      parsed = rawValue === "true";
+    }
+    if (row[col.name] === parsed) return;
+    try {
+      const res = await fetch(`${apiEndpoint}?id=${encodeURIComponent(row.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "If-Match": String(row.updatedAt) },
+        body: JSON.stringify({ [col.name]: parsed }),
+      });
+      const out = (await res.json().catch(() => null)) as { data?: Row; error?: string } | null;
+      if (!res.ok || !out?.data) throw new Error(out?.error ?? labels.createError);
+      setPage((prev) =>
+        prev ? { ...prev, rows: prev.rows.map((r) => (r.id === row.id ? out.data! : r)) } : prev,
+      );
+      notify(ar ? `تم تحديث ${col.name}.` : `Updated ${col.name}.`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : labels.createError, "error");
+    }
+  };
+
+  const saveSchemaChange = async (payload: Record<string, unknown>, successMsg: string) => {
+    setSchemaBusy(true);
+    setSchemaErr(null);
+    try {
+      const res = await fetch(`/api/v1/workspaces/${encodeURIComponent(project.id)}/schema`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ table: table.name, ...payload }),
+      });
+      const out = (await res.json().catch(() => null)) as TableSchema & { error?: string };
+      if (!res.ok) throw new Error(out?.error ?? "Schema update failed");
+      onSchemaUpdated?.(out);
+      notify(successMsg);
+      setShowSchemaModal(false);
+    } catch (e) {
+      setSchemaErr(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setSchemaBusy(false);
+    }
+  };
+
   const errorClass =
     "rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200 [overflow-wrap:anywhere]";
 
   return (
-    <section aria-label={table.displayName || table.name} className="min-w-0 space-y-4">
+    <section
+      aria-label={table.displayName || table.name}
+      className={
+        focusMode
+          ? "fixed inset-0 z-40 space-y-4 overflow-y-auto overscroll-contain bg-cyber-darker p-5 sm:p-7"
+          : "min-w-0 space-y-4"
+      }
+    >
       <div className="rounded-xl border border-cyber-border bg-cyber-card/50 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -303,6 +385,28 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "motion-safe:animate-spin" : ""}`} aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              onClick={() => setFocusMode((v) => !v)}
+              aria-label={focusMode ? (ar ? "إنهاء ملء الشاشة" : "Exit focus") : ar ? "ملء الشاشة" : "Focus mode"}
+              title={focusMode ? (ar ? "إنهاء ملء الشاشة" : "Exit focus") : ar ? "ملء الشاشة" : "Focus mode"}
+              className={`${secondaryButtonClass} min-w-11`}
+            >
+              {focusMode ? <Minimize2 className="h-4 w-4" aria-hidden="true" /> : <Maximize2 className="h-4 w-4" aria-hidden="true" />}
+            </button>
+            {canManageSchema && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSchemaErr(null);
+                  setShowSchemaModal(true);
+                }}
+                className={secondaryButtonClass}
+              >
+                <SlidersHorizontal className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                {ar ? "إدارة الحقول" : "Schema"}
+              </button>
+            )}
             {canWrite ? (
               <button
                 type="button"
@@ -311,7 +415,7 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
                   setMutationError(null);
                   setShowAddModal(true);
                 }}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-500"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 {t.addRow}
@@ -423,7 +527,11 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
               )}
             </tr>
           </thead>
-          <tbody className="divide-y divide-cyber-border/50 text-slate-200">
+          <tbody
+            className={`divide-y divide-cyber-border/50 text-slate-200 transition-opacity duration-150 ${
+              loading && rows.length > 0 ? "opacity-65" : "opacity-100"
+            }`}
+          >
             {rows.length > 0 ? (
               rows.map((row) => (
                 <tr key={row.id} className="hover:bg-cyber-card/40">
@@ -432,11 +540,64 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
                       {row.id.length > 12 ? `${row.id.slice(0, 8)}…` : row.id}
                     </code>
                   </th>
-                  {table.columns.map((column) => (
-                    <td key={column.id || column.name} className="min-w-24 max-w-72 px-4 py-3 [overflow-wrap:anywhere]">
-                      <bdi>{displayValue(row[column.name], lang)}</bdi>
-                    </td>
-                  ))}
+                  {table.columns.map((column) => {
+                    const isInline = inlineCell?.rowId === row.id && inlineCell?.colName === column.name;
+                    const inlineSupported = canWrite && (column.type === "string" || column.type === "number" || column.type === "boolean");
+                    return (
+                      <td
+                        key={column.id || column.name}
+                        onDoubleClick={() => {
+                          if (!inlineSupported) return;
+                          const curr = row[column.name];
+                          setInlineCell({
+                            rowId: row.id,
+                            colName: column.name,
+                            value: curr == null ? "" : String(curr),
+                          });
+                        }}
+                        title={inlineSupported ? (ar ? "اضغط مرتين للتعديل السريع" : "Double-click to edit") : undefined}
+                        className={`min-w-24 max-w-72 px-4 py-3 [overflow-wrap:anywhere] ${
+                          inlineSupported ? "cursor-text" : ""
+                        }`}
+                      >
+                        {isInline ? (
+                          column.type === "boolean" ? (
+                            <select
+                              autoFocus
+                              value={inlineCell.value}
+                              onChange={(e) => void commitInlineCell(row, column, e.target.value)}
+                              onBlur={() => setInlineCell(null)}
+                              className="w-full rounded border border-emerald-400 bg-cyber-darker px-2 py-1 text-xs text-white"
+                            >
+                              <option value="">{labels.choose}</option>
+                              <option value="true">{labels.yes}</option>
+                              <option value="false">{labels.no}</option>
+                            </select>
+                          ) : (
+                            <input
+                              autoFocus
+                              type={column.type === "number" ? "number" : "text"}
+                              step="any"
+                              value={inlineCell.value}
+                              onChange={(e) => setInlineCell({ ...inlineCell, value: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineCell(row, column, inlineCell.value);
+                                } else if (e.key === "Escape") {
+                                  setInlineCell(null);
+                                }
+                              }}
+                              onBlur={() => void commitInlineCell(row, column, inlineCell.value)}
+                              className="w-full rounded border border-emerald-400 bg-cyber-darker px-2 py-1 text-xs text-white"
+                            />
+                          )
+                        ) : (
+                          <bdi>{displayValue(row[column.name], lang)}</bdi>
+                        )}
+                      </td>
+                    );
+                  })}
                   {(canWrite || canDelete) && (
                     <td className="px-4 py-1 text-end whitespace-nowrap">
                       {canWrite && (
@@ -525,7 +686,10 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
           title={editing ? t.edit : t.addRow}
           closeLabel={labels.close}
           onClose={() => {
-            if (!saving) setShowAddModal(false);
+            if (!saving) {
+              setShowAddModal(false);
+              setEditing(null);
+            }
           }}
         >
           <form onSubmit={handleCreateRow} className="space-y-4">
@@ -594,6 +758,131 @@ export function DataGrid({ lang, project, table, currentUser }: Props) {
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {showSchemaModal && canManageSchema && (
+        <Modal
+          title={ar ? `إدارة مخطط الجدول: ${table.name}` : `Manage Schema: ${table.name}`}
+          closeLabel={labels.close}
+          onClose={() => !schemaBusy && setShowSchemaModal(false)}
+          className="max-w-lg"
+        >
+          <div className="space-y-5">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-cyber-border bg-cyber-darker p-3.5 text-xs">
+              <div>
+                <p className="font-semibold text-white">{ar ? "إتاحة القراءة بالمفتاح العام (Public Read)" : "Public Publishable Read"}</p>
+                <p className="mt-0.5 text-slate-400">
+                  {ar
+                    ? "يسمح بقراءة هذا الجدول عبر Publishable Key من المتصفح."
+                    : "Allows reading rows using the project's Publishable API key."}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={schemaBusy}
+                onClick={() =>
+                  void saveSchemaChange(
+                    { action: "visibility", publicRead: !table.publicRead },
+                    table.publicRead
+                      ? ar
+                        ? "تم إغلاق القراءة العامة."
+                        : "Public read disabled."
+                      : ar
+                        ? "تم تفعيل القراءة العامة للجدول."
+                        : "Public read enabled.",
+                  )
+                }
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  table.publicRead ? "bg-emerald-600 text-white" : "border border-cyber-border bg-cyber-card text-slate-200"
+                }`}
+              >
+                {table.publicRead ? (ar ? "مفعّل" : "Enabled") : ar ? "مغلق" : "Disabled"}
+              </button>
+            </div>
+
+            <form
+              className="space-y-3 border-t border-cyber-border pt-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                void saveSchemaChange(
+                  {
+                    action: "column",
+                    name: String(fd.get("name") ?? "").trim().toLowerCase(),
+                    displayName: String(fd.get("displayName") ?? "").trim() || undefined,
+                    type: String(fd.get("type") ?? "string"),
+                    required: fd.get("required") === "on",
+                    unique: fd.get("unique") === "on",
+                    reference: String(fd.get("reference") ?? "").trim() || undefined,
+                  },
+                  ar ? "تم تحديث حقول الجدول." : "Table column saved.",
+                );
+              }}
+            >
+              <h3 className="text-sm font-semibold text-white">{ar ? "إضافة أو تعديل حقل" : "Add or Update Column"}</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs text-slate-300">
+                  {ar ? "اسم الحقل (إنجليزي صغير)" : "Column name"}
+                  <input name="name" required pattern="[a-z][a-z0-9_]*" dir="ltr" className="studio-input mt-1 w-full font-mono" />
+                </label>
+                <label className="block text-xs text-slate-300">
+                  {ar ? "النوع" : "Type"}
+                  <select name="type" className="studio-input mt-1 w-full">
+                    <option value="string">string</option>
+                    <option value="number">number</option>
+                    <option value="boolean">boolean</option>
+                    <option value="datetime">datetime</option>
+                    <option value="json">json</option>
+                  </select>
+                </label>
+                <label className="block text-xs text-slate-300">
+                  {ar ? "الاسم المعروض" : "Display name"}
+                  <input name="displayName" className="studio-input mt-1 w-full" />
+                </label>
+                <label className="block text-xs text-slate-300">
+                  {ar ? "مرجع لجدول آخر (اختياري)" : "Reference table (optional)"}
+                  <select name="reference" className="studio-input mt-1 w-full">
+                    <option value="">{ar ? "بدون علاقة" : "None"}</option>
+                    {(project.tables ?? [])
+                      .filter((t) => t.name !== table.name)
+                      .map((t) => (
+                        <option key={t.id} value={t.name}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" name="required" />
+                  {ar ? "مطلوب (Required)" : "Required"}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" name="unique" />
+                  {ar ? "فريد (Unique)" : "Unique"}
+                </label>
+              </div>
+              {schemaErr && (
+                <p role="alert" className={errorClass}>
+                  {schemaErr}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowSchemaModal(false)} className={secondaryButtonClass}>
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={schemaBusy}
+                  className="min-h-10 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  {schemaBusy ? labels.saving : t.save}
+                </button>
+              </div>
+            </form>
+          </div>
         </Modal>
       )}
 

@@ -45,16 +45,29 @@ export function DataTools({
     }
   }
   async function download() {
-    const data: Record<string, unknown>[] = [];
-    let total = 0;
-    do {
-      const res = await fetch(endpoint + "?limit=100&offset=" + data.length);
-      const out = await res.json();
-      if (!res.ok || !out.data.length) throw Error(out.error ?? (ar ? "لا توجد سجلات" : "No records"));
-      total = out.total;
-      if (total > 50000) throw Error("50,000 rows maximum");
-      data.push(...out.data);
-    } while (data.length < total);
+    const firstRes = await fetch(endpoint + "?limit=100&offset=0");
+    const first = await firstRes.json();
+    if (!firstRes.ok || !Array.isArray(first.data) || !first.data.length) {
+      throw Error(first.error ?? (ar ? "لا توجد سجلات" : "No records"));
+    }
+    const total = Number(first.total ?? first.data.length);
+    if (total > 50000) throw Error("50,000 rows maximum");
+    const data: Record<string, unknown>[] = [...first.data];
+    const offsets: number[] = [];
+    for (let next = data.length; next < total; next += 100) offsets.push(next);
+    // Fetch remaining pages in small parallel batches of 4 for fast export.
+    for (let i = 0; i < offsets.length; i += 4) {
+      const batch = offsets.slice(i, i + 4);
+      const pages = await Promise.all(
+        batch.map(async (off) => {
+          const res = await fetch(endpoint + "?limit=100&offset=" + off);
+          const out = await res.json();
+          if (!res.ok || !Array.isArray(out.data)) throw Error(out.error ?? "Export failed");
+          return out.data as Record<string, unknown>[];
+        }),
+      );
+      for (const pageRows of pages) data.push(...pageRows);
+    }
     await (await import("@/lib/sheets")).exportSheet(table.name, data, format);
   }
   return (

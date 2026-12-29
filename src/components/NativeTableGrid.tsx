@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { Globe, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
+import { useToast } from "@/components/ToastProvider";
 import { type Language } from "@/lib/i18n";
 import type { NativeTableColumn, NativeTableInfo, Project, User } from "@/types";
 
@@ -124,18 +125,25 @@ export function NativeTableGrid({
   onMutated?: () => void;
 }) {
   const labels = copy[lang];
+  const ar = lang === "ar";
+  const { notify } = useToast();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [total, setTotal] = useState(table.rowCount);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [showPublish, setShowPublish] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishErr, setPublishErr] = useState<string | null>(null);
+  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
   const canWrite = currentUser.permissions?.write_records === true;
   const canDelete = currentUser.permissions?.delete_records === true;
+  const canPublish = currentUser.permissions?.manage_schema === true && currentUser.permissions?.execute_sql === true;
   const pkCol = table.pk.length === 1 ? table.pk[0] : null;
   const baseUrl = `/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`;
 
@@ -260,12 +268,19 @@ export function NativeTableGrid({
             <SquareTerminal className="size-3.5 text-emerald-400" aria-hidden="true" />
             {labels.openSql}
           </a>
-          <a
-            href={`?project=${encodeURIComponent(project.id)}&tool=schema#operations`}
-            className="inline-flex min-h-10 items-center rounded-lg border border-cyber-border bg-cyber-dark px-3 text-xs font-medium text-sky-300 hover:bg-cyber-card"
-          >
-            {labels.publishApi}
-          </a>
+          {canPublish && (
+            <button
+              type="button"
+              onClick={() => {
+                setPublishErr(null);
+                setShowPublish(true);
+              }}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+            >
+              <Globe className="size-3.5" aria-hidden="true" />
+              {labels.publishApi}
+            </button>
+          )}
           {canWrite && (
             <button
               type="button"
@@ -273,7 +288,7 @@ export function NativeTableGrid({
                 setMutationError(null);
                 setShowAdd(true);
               }}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-sky-700 px-3 text-xs font-semibold text-white hover:bg-sky-600"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               {labels.addRow}
@@ -282,17 +297,22 @@ export function NativeTableGrid({
         </div>
       </div>
 
+      {publishedUrl && (
+        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200" dir="ltr">
+          REST API: {publishedUrl}
+        </p>
+      )}
       {mutationError && (
         <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
           {mutationError}
         </p>
       )}
 
-      {loading ? (
+      {loading && rows.length === 0 ? (
         <ShimmerStatus label={labels.loading}>
           <ShimmerTableRows columns={Math.max(3, Math.min(6, table.columns.length))} rows={5} />
         </ShimmerStatus>
-      ) : error ? (
+      ) : error && rows.length === 0 ? (
         <p role="alert" className="py-6 text-center text-sm text-rose-200">
           {error}
         </p>
@@ -301,7 +321,12 @@ export function NativeTableGrid({
           {labels.noRows}
         </p>
       ) : (
-        <div dir="ltr" className="max-h-[32rem] overflow-auto rounded-lg border border-cyber-border">
+        <div
+          dir="ltr"
+          className={`max-h-[32rem] overflow-auto rounded-lg border border-cyber-border transition-opacity duration-150 ${
+            loading ? "opacity-65" : "opacity-100"
+          }`}
+        >
           <table className="w-full text-left font-mono text-xs">
             <thead className="bg-cyber-dark">
               <tr>
@@ -369,6 +394,104 @@ export function NativeTableGrid({
         </div>
       )}
 
+      {showPublish && canPublish && (
+        <Modal
+          title={ar ? `نشر جدول ${table.name} كـ REST API` : `Publish ${table.name} as REST API`}
+          description={
+            ar
+              ? "اختر الأعمدة والعمليات المسموح بها لتوليد نقطة نهاية فورية."
+              : "Choose allowed columns and HTTP methods to expose a live REST endpoint."
+          }
+          closeLabel={labels.close}
+          onClose={() => !publishing && setShowPublish(false)}
+          className="max-w-lg"
+        >
+          <form
+            className="space-y-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setPublishing(true);
+              setPublishErr(null);
+              const fd = new FormData(e.currentTarget);
+              const columns = fd.getAll("columns").map(String);
+              const methods = fd.getAll("methods").map(String);
+              const publicRead = fd.get("publicRead") === "on";
+              try {
+                const res = await fetch(`/api/v1/workspaces/${encodeURIComponent(project.id)}/schema`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "publish",
+                    name: table.name,
+                    columns,
+                    methods,
+                    publicRead,
+                  }),
+                });
+                const out = (await res.json().catch(() => null)) as { error?: string } | null;
+                if (!res.ok) throw new Error(out?.error ?? "Publish failed");
+                const url = `${window.location.origin}/api/v1/native/${project.id}/${table.name}`;
+                setPublishedUrl(url);
+                setShowPublish(false);
+                notify(ar ? `تم نشر ${table.name} كـ REST API.` : `Published ${table.name} REST API.`);
+              } catch (err) {
+                setPublishErr(err instanceof Error ? err.message : "Failed");
+              } finally {
+                setPublishing(false);
+              }
+            }}
+          >
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-slate-300">{ar ? "الأعمدة المكشوفة" : "Exposed Columns"}</legend>
+              <div className="flex flex-wrap gap-2" dir="ltr">
+                {table.columns.map((c) => (
+                  <label key={c.name} className="inline-flex items-center gap-1.5 rounded-lg border border-cyber-border bg-cyber-card px-2.5 py-1.5 font-mono text-xs text-slate-200">
+                    <input type="checkbox" name="columns" value={c.name} defaultChecked />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-slate-300">{ar ? "العمليات المسموحة" : "Allowed Methods"}</legend>
+              <div className="flex flex-wrap gap-2" dir="ltr">
+                {(["GET", "POST", ...(pkCol ? ["PATCH", "DELETE"] : [])] as string[]).map((m) => (
+                  <label key={m} className="inline-flex items-center gap-1.5 rounded-lg border border-cyber-border bg-cyber-card px-2.5 py-1.5 font-mono text-xs text-slate-200">
+                    <input type="checkbox" name="methods" value={m} defaultChecked={m === "GET" || m === "POST"} />
+                    {m}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" name="publicRead" />
+              {ar ? "السماح بالقراءة عبر Publishable Key" : "Allow read with Publishable API key"}
+            </label>
+
+            {publishErr && (
+              <p role="alert" className="text-xs text-rose-200">
+                {publishErr}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowPublish(false)} className="studio-button">
+                {labels.close}
+              </button>
+              <button
+                type="submit"
+                disabled={publishing}
+                className="min-h-10 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+              >
+                {publishing ? labels.saving : labels.publishApi}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {showAdd && (
         <Modal
           title={`${labels.addTitle}: ${table.name}`}
@@ -425,7 +548,12 @@ export function NativeTableGrid({
                 </label>
               );
             })}
-            {mutationError && (
+            {publishedUrl && (
+        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200" dir="ltr">
+          REST API: {publishedUrl}
+        </p>
+      )}
+      {mutationError && (
               <p role="alert" className="text-sm text-rose-200">
                 {mutationError}
               </p>

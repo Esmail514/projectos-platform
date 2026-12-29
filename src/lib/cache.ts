@@ -343,6 +343,7 @@ export const userCacheVersion = (userId: string) => "user:" + userId;
 export const projectCacheVersion = (projectId: string) => "project:" + projectId;
 export const schemaCacheVersion = (projectId: string) => "schema:" + projectId;
 export const nativeCacheVersion = (projectId: string) => "native:" + projectId;
+export const analyticsCacheVersion = (projectId: string) => "analytics:" + projectId;
 export const API_KEYS_CACHE_VERSION = "api-keys";
 export const APP_SESSIONS_CACHE_VERSION = "app-sessions";
 

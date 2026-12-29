@@ -28,6 +28,7 @@ Object.assign(process.env, {
   PROJECTOS_DATA_DIR: join(dir, "data"),
   PROJECTOS_BACKUP_DIR: join(dir, "snapshots"),
   PROJECTOS_MASTER_KEY: randomBytes(32).toString("hex"),
+  PROJECTOS_CACHE_PREFIX: databaseName,
   PROJECTOS_ALLOW_SELF_SIGNUP: "false",
   PROJECTOS_SMTP_URL: "",
   PROJECTOS_SMTP_FROM: "",
@@ -455,6 +456,114 @@ async function test() {
   const mfa = await call("/auth/login", { email, password, otp: totp.generate() }, 200, {});
   assert.ok(mfa.token);
   await call("/account", { action: "disable", password, otp: totp.generate({ timestamp: Date.now() + 30000 }) });
+  // Performance & partial dashboard regression checks
+  const summaryList = await call("/projects?details=summary");
+  assert.ok(summaryList.projects.some((p) => p.id === id && p.tables === undefined));
+  const detailList = await call("/projects?details=" + id);
+  const selectedItem = detailList.projects.find((p) => p.id === id);
+  const otherItem = detailList.projects.find((p) => p.id === b.project.id);
+  assert.ok(Array.isArray(selectedItem?.tables) && selectedItem.tables.length > 0);
+  assert.equal(otherItem?.tables, undefined);
+  const metaSec = await call(root + "/analytics?section=meta");
+  assert.equal(metaSec.success, true);
+  assert.ok("meta" in metaSec);
+  const overviewSec = await call(root + "/analytics?section=overview&meta=1&mode=clean&range=all");
+  assert.equal(overviewSec.section, "overview");
+  assert.ok("meta" in overviewSec);
+  const securitySec = await call(root + "/analytics?section=security&range=7d");
+  assert.equal(securitySec.section, "security");
+  const hygieneSec = await call(root + "/analytics?section=hygiene");
+  assert.equal(hygieneSec.section, "hygiene");
+  const fullDash = await call(root + "/analytics?mode=clean&range=all");
+  assert.ok("dashboard" in fullDash);
+  // Luxury upgrade endpoints: executive summary, live/journeys/session/contacts, custom widgets, verifier & web tables
+  const execSummary = await call("/projects/summary");
+  assert.equal(execSummary.success, true);
+  assert.ok(execSummary.totals.projects >= 2);
+  assert.ok(execSummary.byProject[id]?.tablesCount >= 1);
+  assert.equal(execSummary.byProject[id]?.sparkline7d?.length, 7);
+  const liveSec = await call(root + "/analytics?section=live");
+  assert.equal(liveSec.section, "live");
+  assert.ok(Array.isArray(liveSec.data?.feed));
+  const journeysSec = await call(root + "/analytics?section=journeys&mode=clean&range=all");
+  assert.equal(journeysSec.section, "journeys");
+  assert.ok(Array.isArray(journeysSec.data?.funnel));
+  await call(root + "/analytics?section=session", undefined, 400);
+  const sessionSec = await call(root + "/analytics?section=session&sessionId=missing-session");
+  assert.equal(sessionSec.section, "session");
+  assert.ok(Array.isArray(sessionSec.data?.events));
+  const contactsSec = await call(root + "/analytics?section=contacts&range=all");
+  assert.equal(contactsSec.section, "contacts");
+  assert.ok(Array.isArray(contactsSec.data?.leads));
+  const verifyConn = await call(root + "/analytics", { action: "verify-connection" });
+  assert.equal(verifyConn.status?.ok, true);
+  assert.ok(verifyConn.status?.catalogTables >= 1);
+  await call(
+    root + "/analytics",
+    {
+      action: "save-widget",
+      title: "Bad Mutating Widget",
+      chartType: "kpi",
+      source: "postgresql",
+      sql: "DELETE FROM notes",
+    },
+    400,
+  );
+  const catWidget = await call(
+    root + "/analytics",
+    {
+      action: "save-widget",
+      title: "Total Product Value",
+      chartType: "kpi",
+      source: "catalog",
+      tableName: "products",
+      aggregation: "sum",
+      valueColumn: "price",
+    },
+    201,
+  );
+  assert.equal(catWidget.widget?.result?.ok, true);
+  assert.ok(typeof catWidget.widget?.result?.kpiValue === "number");
+  const lineWidget = await call(
+    root + "/analytics",
+    {
+      action: "save-widget",
+      title: "Daily Products",
+      chartType: "line",
+      source: "catalog",
+      tableName: "products",
+      aggregation: "count",
+      groupByColumn: "__day__",
+    },
+    201,
+  );
+  assert.equal(lineWidget.widget?.result?.ok, true);
+  const sqlWidget = await call(
+    root + "/analytics",
+    {
+      action: "save-widget",
+      title: "Native Notes Count",
+      chartType: "kpi",
+      source: "postgresql",
+      sql: "SELECT count(*) AS total FROM notes",
+    },
+    201,
+  );
+  assert.equal(sqlWidget.widget?.result?.ok, true);
+  assert.equal(sqlWidget.widget?.result?.kpiValue, 1);
+  const allWidgets = await call(root + "/analytics?section=widgets");
+  assert.ok(allWidgets.data?.widgets?.length >= 3);
+  const oneWidget = await call(root + "/analytics?section=widgets&widgetId=" + sqlWidget.widget.config.id);
+  assert.equal(oneWidget.data?.widgets?.length, 1);
+  await call(root + "/analytics", { action: "delete-widget", id: catWidget.widget.config.id });
+  await call(root + "/analytics", { action: "delete-widget", id: lineWidget.widget.config.id });
+  await call(root + "/analytics", { action: "delete-widget", id: sqlWidget.widget.config.id });
+  const bRoot = "/projects/" + b.project.id;
+  const prov1 = await call(bRoot + "/analytics", { action: "provision-web-tables" });
+  assert.equal(prov1.created?.length, 5);
+  const prov2 = await call(bRoot + "/analytics", { action: "provision-web-tables" });
+  assert.equal(prov2.created?.length, 0);
+  assert.equal(prov2.alreadyPresent?.length, 5);
   console.log(requests + " additional API requests verified.");
 }
 try {

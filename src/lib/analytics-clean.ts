@@ -13,7 +13,7 @@ const BOT_UA_RE =
   /(bot|crawl|spider|slurp|curl|wget|python|httpx|go-http-client|censys|shodan|zgrab|nikto|nuclei|masscan|gptbot|bytespider|ahrefs|semrush|mj12|bingpreview|facebookexternalhit|twitterbot|whatsapp|telegrambot|headless|lighthouse|uptime|pingdom|httpclient|axios|node-fetch|libwww|scrapy|petalbot|claudebot|anthropic|perplexity|amazonbot|applebot|yandex)/i;
 
 const ATTACK_PATH_RE =
-  /(\/wp-admin|\/wp-includes|\/wp-login|\/wp-content|\/wordpress|wlwmanifest\.xml|xmlrpc\.php|\/\.env|\/\.git|\/phpmyadmin|\/pma\/|\/cgi-bin|\/actuator|\/vendor\/|\/etc\/passwd|\/solr|\/eval|\/shell|\/admin\.php|\/setup\.php|\/install\.php|\/config\.json|\/backup|\.(php|asp|aspx|jsp|bak|ini|sql|env|conf|swp)(\/|$|\?))/i;
+  /(\/wp-admin|\/wp-includes|\/wp-login|\/wp-content|\/wp-json|\/wp-config|\/wp-cron|\/wordpress|wlwmanifest\.xml|xmlrpc\.php|\/\.env|\/\.git|\/\.aws|\/\.ds_store|\/phpmyadmin|\/pma\/|\/phpinfo|\/server-status|\/cgi-bin|\/actuator|\/vendor\/|\/etc\/passwd|\/solr|\/eval|\/shell|\/admin\.php|\/setup\.php|\/install\.php|\/config\.json|\/backup|\.(php|asp|aspx|jsp|bak|ini|sql|env|conf|swp)(\/|$|\?))/i;
 
 const CRAWLER_PATH_RE = /^\/(robots\.txt|sitemap\.xml|sitemap_index\.xml|ads\.txt|security\.txt|\.well-known\/)/i;
 

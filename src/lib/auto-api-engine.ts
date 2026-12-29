@@ -189,8 +189,8 @@ export async function executeAutoAPI(
       const definition = table.columns.find((c) => c.name === name);
       if (!definition) throw new AutoApiError("Unknown field");
       const text = Prisma.sql`("data"::jsonb ->> ${name})`;
-      if (definition.type === "number") return Prisma.sql`(${text})::double precision`;
-      if (definition.type === "boolean") return Prisma.sql`(${text})::boolean`;
+      if (definition.type === "number") return Prisma.sql`NULLIF(${text}, '')::double precision`;
+      if (definition.type === "boolean") return Prisma.sql`NULLIF(${text}, '')::boolean`;
       return text;
     };
     const order =
@@ -214,7 +214,7 @@ export async function executeAutoAPI(
       filterValue = String(value) === "true";
     }
     const where = Prisma.sql`"tableId"=${table.id} ${q ? Prisma.sql`AND ("data" ILIKE ${"%" + q + "%"} OR "id"=${q})` : Prisma.empty} ${filterColumn ? Prisma.sql`AND ${column(filterColumn.name)}=${filterValue}` : Prisma.empty}`;
-    const [rows, counts] = await prisma.$transaction([
+    const [rows, counts] = await Promise.all([
       prisma.$queryRaw<
         RecordRow[]
       >`SELECT * FROM "RecordRow" WHERE ${where} ORDER BY ${order} ${direction},"id" DESC LIMIT ${limit} OFFSET ${offset}`,

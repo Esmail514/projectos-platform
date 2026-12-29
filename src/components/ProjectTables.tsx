@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Database, Plus, Search, SquareTerminal } from "lucide-react";
+import { Database, Network, Plus, Search, SquareTerminal, Table2 } from "lucide-react";
 import { DataGrid } from "@/components/DataGrid";
 import { NativeTableGrid } from "@/components/NativeTableGrid";
+import { SchemaErdView } from "@/components/SchemaErdView";
 import { ShimmerBlock, ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
 import { translations, type Language } from "@/lib/i18n";
 import type { NativeTableInfo, Project, TableSchema, User } from "@/types";
@@ -14,14 +15,18 @@ export function ProjectTables({
   selected,
   selectTable,
   user,
+  tablesLoading = false,
   createTable,
+  onSchemaUpdated,
 }: {
   lang: Language;
   project: Project;
   selected?: TableSchema;
   selectTable: (id: string) => void;
   user: User;
+  tablesLoading?: boolean;
   createTable?: () => void;
+  onSchemaUpdated?: (table: TableSchema) => void;
 }) {
   const t = translations[lang];
   const ar = lang === "ar";
@@ -30,6 +35,7 @@ export function ProjectTables({
   const [loadingNative, setLoadingNative] = useState(true);
   const [selectedNative, setSelectedNative] = useState<string | null>(null);
   const [mode, setMode] = useState<"catalog" | "native">("catalog");
+  const [viewMode, setViewMode] = useState<"grid" | "erd">("grid");
 
   const searchLabel = ar ? "البحث في جداول المشروع" : "Search project tables";
   const tables = project.tables ?? [];
@@ -41,6 +47,11 @@ export function ProjectTables({
 
   const loadNative = useCallback(
     async (signal?: AbortSignal) => {
+      if (project.status !== "active") {
+        setNativeTables([]);
+        setLoadingNative(false);
+        return;
+      }
       try {
         const res = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/native-tables`, { signal });
         if (!res.ok) return;
@@ -54,7 +65,7 @@ export function ProjectTables({
         if (!signal?.aborted) setLoadingNative(false);
       }
     },
-    [project.id],
+    [project.id, project.status],
   );
 
   useEffect(() => {
@@ -75,6 +86,30 @@ export function ProjectTables({
           {t.tables}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
+          {(tables.length > 0 || nativeTables.length > 0) && (
+            <div className="flex rounded-lg border border-cyber-border bg-cyber-dark p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                  viewMode === "grid" ? "bg-[#262626] text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Table2 className="size-3.5" aria-hidden="true" />
+                {ar ? "البيانات" : "Data"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("erd")}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                  viewMode === "erd" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Network className="size-3.5" aria-hidden="true" />
+                {ar ? "مخطط ERD" : "Visual ERD"}
+              </button>
+            </div>
+          )}
           <a
             href="#sql"
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-cyber-border bg-cyber-dark px-3 text-sm font-medium text-slate-200 hover:bg-cyber-card"
@@ -86,7 +121,7 @@ export function ProjectTables({
             <button
               type="button"
               onClick={createTable}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white hover:bg-sky-600"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-500"
             >
               <Plus className="size-4" aria-hidden="true" />
               {t.addTable}
@@ -95,7 +130,23 @@ export function ProjectTables({
         </div>
       </div>
 
-      {tables.length > 0 || nativeTables.length > 0 ? (
+      {viewMode === "erd" && (tables.length > 0 || nativeTables.length > 0) ? (
+        <SchemaErdView
+          catalogTables={tables}
+          nativeTables={nativeTables}
+          ar={ar}
+          onSelectCatalog={(id) => {
+            setMode("catalog");
+            selectTable(id);
+            setViewMode("grid");
+          }}
+          onSelectNative={(name) => {
+            setSelectedNative(name);
+            setMode("native");
+            setViewMode("grid");
+          }}
+        />
+      ) : tables.length > 0 || nativeTables.length > 0 ? (
         <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(13rem,1fr)_minmax(0,3fr)]">
           <div className="min-w-0 space-y-3 rounded-xl border border-cyber-border bg-cyber-card/60 p-3">
             <label className="relative block">
@@ -202,10 +253,19 @@ export function ProjectTables({
               onMutated={() => void loadNative()}
             />
           ) : (
-            selected && <DataGrid key={selected.id} lang={lang} project={project} table={selected} currentUser={user} />
+            selected && (
+              <DataGrid
+                key={selected.id}
+                lang={lang}
+                project={project}
+                table={selected}
+                currentUser={user}
+                onSchemaUpdated={onSchemaUpdated}
+              />
+            )
           )}
         </div>
-      ) : loadingNative ? (
+      ) : loadingNative || tablesLoading || (project.status === "active" && project.tables === undefined) ? (
         <ShimmerStatus
           label={ar ? "جارٍ تحميل الجداول…" : "Loading tables…"}
           className="grid min-w-0 gap-4 xl:grid-cols-[minmax(13rem,1fr)_minmax(0,3fr)]"

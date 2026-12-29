@@ -36,6 +36,9 @@ model Session {
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model Project {
@@ -211,6 +214,8 @@ model Invitation {
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, email])
+  @@index([email, expiresAt])
+  @@index([expiresAt])
 }
 
 model Resource {
@@ -244,6 +249,9 @@ model AppSession {
   userId    String
   expiresAt DateTime
   user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Backup {

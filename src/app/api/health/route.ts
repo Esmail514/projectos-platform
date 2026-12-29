@@ -6,8 +6,11 @@ import { clickhouseStatus } from "@/lib/clickhouse";
 export const dynamic = "force-dynamic";
 export async function GET() {
   try {
-    await prisma.$queryRaw`SELECT 1`;
-    const [cache, clickhouse] = await Promise.all([cacheStatus(), clickhouseStatus()]);
+    const [, cache, clickhouse] = await Promise.all([
+      prisma.$queryRaw`SELECT 1`,
+      cacheStatus(),
+      clickhouseStatus(),
+    ]);
     return NextResponse.json(
       {
         status: "ok",

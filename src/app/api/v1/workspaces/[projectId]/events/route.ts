@@ -15,9 +15,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     });
   let last = req.headers.get("last-event-id") ?? (await latest())?.id;
   let closed = false;
+  const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (s: string) => controller.enqueue(new TextEncoder().encode(s));
+      const send = (s: string) => controller.enqueue(encoder.encode(s));
       send("retry: 2000\n\n");
       try {
         for (let i = 0; i < 60 && !req.signal.aborted && !closed; i++) {

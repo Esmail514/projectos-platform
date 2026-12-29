@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { translations, type Language } from "@/lib/i18n";
 import type { User } from "@/types";
 
@@ -11,15 +12,16 @@ interface Props {
 }
 
 const inputClass =
-  "mt-1.5 block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2 text-base text-white sm:text-sm";
+  "mt-1.5 block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2 text-base text-white placeholder:text-zinc-500 sm:text-sm";
 
 export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
   const t = translations[lang];
   const isArabic = lang === "ar";
   const [isLogin, setIsLogin] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<"credentials" | "request" | null>(null);
+  const [error, setError] = useState<"credentials" | "locked" | "request" | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,7 +38,7 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
       });
       if (!response.ok) {
         if ((await response.json().catch(() => null))?.otpRequired) setOtp(true);
-        setError(response.status === 401 ? "credentials" : "request");
+        setError(response.status === 429 ? "locked" : response.status === 401 ? "credentials" : "request");
         return;
       }
       const result = await response.json();
@@ -50,7 +52,14 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
 
   return (
     <>
-      <h1 className="mb-5 text-2xl font-bold text-white">{isLogin ? t.signIn : t.signUp}</h1>
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold text-white">{isLogin ? t.signIn : t.signUp}</h1>
+        <p className="mt-1 text-xs leading-relaxed text-slate-400">
+          {isArabic
+            ? "أدر قواعد بيانات PostgreSQL وواجهات API وتحليلات ClickHouse من لوحة واحدة."
+            : "Manage isolated PostgreSQL schemas, REST APIs, and ClickHouse analytics from one studio."}
+        </p>
+      </div>
       {registrationEnabled && (
         <div className="mb-5 flex gap-1 rounded-lg bg-cyber-card p-1">
           {[true, false].map((signIn) => (
@@ -63,7 +72,7 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
                 setIsLogin(signIn);
                 setError(null);
               }}
-              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${isLogin === signIn ? "bg-sky-700 text-white" : "text-slate-300 hover:text-white"}`}
+              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold transition-colors ${isLogin === signIn ? "bg-emerald-600 text-white" : "text-slate-300 hover:text-white"}`}
             >
               {signIn ? t.signIn : t.signUp}
             </button>
@@ -84,25 +93,37 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
             type="email"
             name="email"
             autoComplete={isLogin ? "username" : "email"}
+            spellCheck={false}
             dir="ltr"
             required
             maxLength={254}
+            placeholder="name@company.com"
             className={inputClass}
           />
         </label>
         <label className="block text-sm font-medium text-slate-200">
           {t.password}
-          <input
-            key={String(isLogin)}
-            type="password"
-            name="password"
-            autoComplete={isLogin ? "current-password" : "new-password"}
-            dir="ltr"
-            required
-            minLength={isLogin ? undefined : 12}
-            maxLength={256}
-            className={inputClass}
-          />
+          <div className="relative mt-1.5">
+            <input
+              key={String(isLogin)}
+              type={showPassword ? "text" : "password"}
+              name="password"
+              autoComplete={isLogin ? "current-password" : "new-password"}
+              dir="ltr"
+              required
+              minLength={isLogin ? undefined : 12}
+              maxLength={256}
+              className="block min-h-11 w-full rounded-xl border border-white/[0.1] bg-[#141414] py-2 pe-11 ps-3.5 text-base text-white sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? (isArabic ? "إخفاء كلمة المرور" : "Hide password") : isArabic ? "إظهار كلمة المرور" : "Show password"}
+              className="absolute inset-y-0 end-0 grid w-10 place-items-center text-zinc-400 hover:text-white"
+            >
+              {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+            </button>
+          </div>
           {!isLogin && (
             <span className="mt-1 block text-xs font-normal text-slate-400">
               {isArabic
@@ -120,19 +141,24 @@ export function AuthForm({ lang, registrationEnabled, onSuccess }: Props) {
               autoComplete="one-time-code"
               pattern="[0-9]{6}"
               required
+              dir="ltr"
               className={inputClass}
             />
           </label>
         )}
         {error && (
           <p role="alert" className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">
-            {error === "credentials"
+            {error === "locked"
               ? isArabic
-                ? "تحقق من البريد الإلكتروني وكلمة المرور."
-                : "Check your email and password."
-              : isArabic
-                ? "تعذّر إكمال الطلب. تحقق من البيانات وحاول مرة أخرى."
-                : "Could not complete the request. Check the details and try again."}
+                ? "تم تعليق المحاولات مؤقتاً للحماية. انتظر دقيقة وحاول مجدداً."
+                : "Too many login attempts. Wait a minute and try again."
+              : error === "credentials"
+                ? isArabic
+                  ? "تحقق من البريد الإلكتروني وكلمة المرور."
+                  : "Check your email and password."
+                : isArabic
+                  ? "تعذّر إكمال الطلب. تحقق من البيانات وحاول مرة أخرى."
+                  : "Could not complete the request. Check the details and try again."}
           </p>
         )}
         <button

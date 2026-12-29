@@ -611,7 +611,7 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
   if (!description) throw new ProjectDatabaseError("Table not found.", 404);
   if (action === "inspect") return description as T;
 
-  return withProjectRole(projectId, async (client) => {
+  const result = await withProjectRole(projectId, async (client) => {
     const columns = Array.isArray(input.columns)
       ? input.columns.map((column) => identifier(column))
       : description.columns;
@@ -626,10 +626,11 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
         throw new ProjectDatabaseError("Invalid page.");
       const projection = columns.map(quoteIdent).join(",");
       const orderBy = description.pk.length ? ` ORDER BY ${description.pk.map(quoteIdent).join(",")} ASC` : "";
-      const [rows, count] = await Promise.all([
-        client.query(`SELECT ${projection} FROM ${target}${orderBy} LIMIT $1 OFFSET $2`, [limit, offset]),
-        client.query<{ total: number }>(`SELECT count(*)::int AS total FROM ${target}`),
+      const rows = await client.query(`SELECT ${projection} FROM ${target}${orderBy} LIMIT $1 OFFSET $2`, [
+        limit,
+        offset,
       ]);
+      const count = await client.query<{ total: number }>(`SELECT count(*)::int AS total FROM ${target}`);
       return { data: rows.rows, total: count.rows[0]?.total ?? 0 } as T;
     }
 
@@ -641,16 +642,16 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
 
     if (action === "POST") {
       if (!entries.length) {
-        const result = await client.query(`INSERT INTO ${target} DEFAULT VALUES`);
-        return { changes: Math.max(0, result.rowCount ?? 0) } as T;
+        const res = await client.query(`INSERT INTO ${target} DEFAULT VALUES`);
+        return { changes: Math.max(0, res.rowCount ?? 0) } as T;
       }
       const names = entries.map(([name]) => quoteIdent(name)).join(",");
       const placeholders = entries.map((_, index) => `$${index + 1}`).join(",");
-      const result = await client.query(
+      const res = await client.query(
         `INSERT INTO ${target} (${names}) VALUES (${placeholders})`,
         entries.map(([, value]) => preparedValue(value)),
       );
-      return { changes: Math.max(0, result.rowCount ?? 0) } as T;
+      return { changes: Math.max(0, res.rowCount ?? 0) } as T;
     }
 
     const primaryKey = description.pk[0];
@@ -665,15 +666,19 @@ export async function projectStore<T>(projectId: string, input: StoreInput): Pro
       const assignments = entries
         .map(([name], index) => `${quoteIdent(name)}=$${index + 1}`)
         .join(",");
-      const result = await client.query(
+      const res = await client.query(
         `UPDATE ${target} SET ${assignments} WHERE ${quoteIdent(primaryKey)}=$${entries.length + 1}`,
         [...entries.map(([, value]) => preparedValue(value)), input.id],
       );
-      return { changes: Math.max(0, result.rowCount ?? 0) } as T;
+      return { changes: Math.max(0, res.rowCount ?? 0) } as T;
     }
-    const result = await client.query(`DELETE FROM ${target} WHERE ${quoteIdent(primaryKey)}=$1`, [input.id]);
-    return { changes: Math.max(0, result.rowCount ?? 0) } as T;
+    const res = await client.query(`DELETE FROM ${target} WHERE ${quoteIdent(primaryKey)}=$1`, [input.id]);
+    return { changes: Math.max(0, res.rowCount ?? 0) } as T;
   });
+  if (action === "POST" || action === "DELETE") {
+    await bumpCacheVersion(schemaCacheVersion(projectId));
+  }
+  return result;
 }
 
 export async function listProjectTables(
@@ -682,87 +687,83 @@ export async function listProjectTables(
 ): Promise<NativeTableInfo[]> {
   const { schema } = projectSchemaNames(projectId);
   const allowedSet = allowedTables?.length ? new Set(allowedTables) : null;
-  return withProjectRole(projectId, async (client) => {
-    const { rows: tableRows } = await client.query<{ name: string }>(
-      `SELECT c.relname AS name
-       FROM pg_class c
-       JOIN pg_namespace n ON n.oid=c.relnamespace
-       WHERE n.nspname=$1 AND c.relkind IN ('r','p') AND NOT c.relispartition AND c.relname<>$2
-       ORDER BY c.relname`,
-      [schema, IMAGE_TABLE],
-    );
-    const visibleNames = tableRows
-      .map((row) => row.name)
-      .filter((name) => !allowedSet || allowedSet.has(name));
-    if (!visibleNames.length) return [];
+  const scopeKey = allowedSet ? [...allowedSet].sort().join(",") : "*";
+  const version = await cacheVersion(schemaCacheVersion(projectId));
+  return cacheRemember(cacheKey("native-tables", version, projectId, scopeKey), 5_000, () =>
+    withProjectRole(projectId, async (client) => {
+      const { rows: tableRows } = await client.query<{ name: string }>(
+        `SELECT c.relname AS name
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relkind IN ('r','p') AND NOT c.relispartition AND c.relname<>$2
+         ORDER BY c.relname`,
+        [schema, IMAGE_TABLE],
+      );
+      const visibleNames = tableRows
+        .map((row) => row.name)
+        .filter((name) => !allowedSet || allowedSet.has(name));
+      if (!visibleNames.length) return [];
 
-    const [{ rows: columnRows }, { rows: pkRows }] = await Promise.all([
-      client.query<{
+      // Fetch columns + primary-key flags in one query, then row counts in one UNION ALL query (no concurrent client.query).
+      const { rows: columnRows } = await client.query<{
         tableName: string;
         name: string;
         type: string;
         nullable: boolean;
         hasDefault: boolean;
+        pkPos: number | null;
       }>(
         `SELECT c.relname AS "tableName", a.attname AS name,
                 format_type(a.atttypid, a.atttypmod) AS type,
                 NOT a.attnotnull AS nullable,
-                (a.atthasdef OR a.attidentity <> '') AS "hasDefault"
+                (a.atthasdef OR a.attidentity <> '') AS "hasDefault",
+                array_position(i.indkey::smallint[], a.attnum::smallint) AS "pkPos"
          FROM pg_attribute a
          JOIN pg_class c ON c.oid=a.attrelid
          JOIN pg_namespace n ON n.oid=c.relnamespace
+         LEFT JOIN pg_index i ON i.indrelid=c.oid AND i.indisprimary
          WHERE n.nspname=$1 AND c.relname = ANY($2::text[]) AND a.attnum>0 AND NOT a.attisdropped
          ORDER BY c.relname, a.attnum`,
         [schema, visibleNames],
-      ),
-      client.query<{ tableName: string; name: string }>(
-        `SELECT c.relname AS "tableName", a.attname AS name
-         FROM pg_index i
-         JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey)
-         JOIN pg_class c ON c.oid=i.indrelid
-         JOIN pg_namespace n ON n.oid=c.relnamespace
-         WHERE n.nspname=$1 AND c.relname = ANY($2::text[]) AND i.indisprimary
-         ORDER BY c.relname, array_position(i.indkey::smallint[], a.attnum::smallint)`,
-        [schema, visibleNames],
-      ),
-    ]);
-
-    const pkMap = new Map<string, string[]>();
-    for (const row of pkRows) {
-      const list = pkMap.get(row.tableName) ?? [];
-      list.push(row.name);
-      pkMap.set(row.tableName, list);
-    }
-
-    const colMap = new Map<string, NativeTableColumn[]>();
-    for (const row of columnRows) {
-      if (row.type.includes("bytea")) continue;
-      const list = colMap.get(row.tableName) ?? [];
-      const pk = pkMap.get(row.tableName) ?? [];
-      list.push({
-        name: row.name,
-        type: row.type,
-        nullable: row.nullable,
-        hasDefault: row.hasDefault,
-        isPrimary: pk.includes(row.name),
-      });
-      colMap.set(row.tableName, list);
-    }
-
-    const result: NativeTableInfo[] = [];
-    for (const name of visibleNames) {
-      const countRes = await client.query<{ total: number }>(
-        `SELECT count(*)::int AS total FROM ${quoteIdent(schema)}.${quoteIdent(name)}`,
       );
-      result.push({
+
+      const countSql = visibleNames
+        .map(
+          (name, idx) =>
+            `SELECT $${idx + 1}::text AS name, count(*)::int AS total FROM ${quoteIdent(schema)}.${quoteIdent(name)}`,
+        )
+        .join(" UNION ALL ");
+      const { rows: countRows } = await client.query<{ name: string; total: number }>(countSql, visibleNames);
+
+      const pkEntries = new Map<string, { name: string; pos: number }[]>();
+      const colMap = new Map<string, NativeTableColumn[]>();
+      for (const row of columnRows) {
+        if (row.pkPos != null) {
+          const list = pkEntries.get(row.tableName) ?? [];
+          list.push({ name: row.name, pos: row.pkPos });
+          pkEntries.set(row.tableName, list);
+        }
+        if (row.type.includes("bytea")) continue;
+        const list = colMap.get(row.tableName) ?? [];
+        list.push({
+          name: row.name,
+          type: row.type,
+          nullable: row.nullable,
+          hasDefault: row.hasDefault,
+          isPrimary: row.pkPos != null,
+        });
+        colMap.set(row.tableName, list);
+      }
+
+      const countMap = new Map(countRows.map((row) => [row.name, row.total]));
+      return visibleNames.map((name) => ({
         name,
         columns: colMap.get(name) ?? [],
-        pk: pkMap.get(name) ?? [],
-        rowCount: countRes.rows[0]?.total ?? 0,
-      });
-    }
-    return result;
-  });
+        pk: (pkEntries.get(name) ?? []).sort((a, b) => a.pos - b.pos).map((p) => p.name),
+        rowCount: countMap.get(name) ?? 0,
+      }));
+    }),
+  );
 }
 
 export async function describeProjectTable(

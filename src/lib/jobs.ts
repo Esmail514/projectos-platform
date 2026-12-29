@@ -159,11 +159,15 @@ export function validateJob(projectId: string, kind: string, name: string) {
       "Configure a connection first",
     );
 }
-const syncState = globalThis as typeof globalThis & { __projectosLastClickHouseSync?: number };
+const syncState = globalThis as typeof globalThis & {
+  __projectosLastClickHouseSync?: number;
+  __projectosLastCleanup?: number;
+};
 export async function tick() {
   await processJobs();
-  if (Date.now() - (syncState.__projectosLastClickHouseSync ?? 0) > 120_000) {
-    syncState.__projectosLastClickHouseSync = Date.now();
+  const now = Date.now();
+  if (now - (syncState.__projectosLastClickHouseSync ?? 0) > 120_000) {
+    syncState.__projectosLastClickHouseSync = now;
     await syncAllActiveProjects().catch(() => console.error("ClickHouse periodic sync failed"));
   }
   const cpu = getSystemVitals().cpuUsage;
@@ -174,9 +178,15 @@ export async function tick() {
       console.error("Alert evaluation failed", id);
     }
   }
-  const expired = new Date();
-  await prisma.session.deleteMany({ where: { expiresAt: { lt: expired } } });
-  await prisma.appSession.deleteMany({ where: { expiresAt: { lt: expired } } });
-  await prisma.invitation.deleteMany({ where: { expiresAt: { lt: expired } } });
-  await prisma.telemetryEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 35 * 86400000) } } });
+  if (now - (syncState.__projectosLastCleanup ?? 0) > 300_000) {
+    syncState.__projectosLastCleanup = now;
+    const expired = new Date(now);
+    const telemetryCutoff = new Date(now - 35 * 86400000);
+    await Promise.all([
+      prisma.session.deleteMany({ where: { expiresAt: { lt: expired } } }),
+      prisma.appSession.deleteMany({ where: { expiresAt: { lt: expired } } }),
+      prisma.invitation.deleteMany({ where: { expiresAt: { lt: expired } } }),
+      prisma.telemetryEvent.deleteMany({ where: { createdAt: { lt: telemetryCutoff } } }),
+    ]);
+  }
 }

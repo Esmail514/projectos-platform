@@ -1,9 +1,66 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { BarChart3, Clock, Download, Sparkles } from "lucide-react";
+import { Modal } from "@/components/Modal";
 import { ShimmerBlock, ShimmerCardGrid, ShimmerStatus, ShimmerTableRows } from "@/components/Shimmer";
+import { useToast } from "@/components/ToastProvider";
+import type { WidgetChartType } from "@/lib/analytics-widgets";
 import type { Language } from "@/lib/i18n";
 import type { NativeTableInfo, Project } from "@/types";
+
+const SQL_KEYWORDS = new Set([
+  "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
+  "CREATE", "TABLE", "ALTER", "DROP", "ADD", "COLUMN", "INDEX", "PRIMARY", "KEY",
+  "FOREIGN", "REFERENCES", "NOT", "NULL", "DEFAULT", "UNIQUE", "CHECK", "CONSTRAINT",
+  "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "ON", "AS", "AND", "OR", "IN", "IS",
+  "LIKE", "ILIKE", "BETWEEN", "ORDER", "BY", "GROUP", "HAVING", "LIMIT", "OFFSET",
+  "ASC", "DESC", "DISTINCT", "COUNT", "SUM", "AVG", "MIN", "MAX", "CASE", "WHEN",
+  "THEN", "ELSE", "END", "WITH", "UNION", "ALL", "RETURNING", "IF", "EXISTS",
+  "TEXT", "INTEGER", "INT", "BIGINT", "DECIMAL", "NUMERIC", "BOOLEAN", "JSON", "JSONB",
+  "TIMESTAMP", "TIMESTAMPTZ", "UUID", "SERIAL", "TRUE", "FALSE",
+]);
+
+function highlightSqlTokens(code: string) {
+  const parts: { text: string; cls: string }[] = [];
+  const regex = /(--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(code)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ text: code.slice(lastIndex, match.index), cls: "text-slate-300" });
+    }
+    const token = match[0];
+    let cls = "text-sky-100";
+    if (token.startsWith("--") || token.startsWith("/*")) cls = "text-zinc-500 italic";
+    else if (token.startsWith("'")) cls = "text-amber-300";
+    else if (token.startsWith('"')) cls = "text-emerald-300";
+    else if (/^\d/.test(token)) cls = "text-violet-300";
+    else if (SQL_KEYWORDS.has(token.toUpperCase())) cls = "text-sky-400 font-semibold";
+    parts.push({ text: token, cls });
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < code.length) {
+    parts.push({ text: code.slice(lastIndex), cls: "text-slate-300" });
+  }
+  return parts;
+}
+
+function downloadResultCsv(columns: string[], rows: unknown[][]) {
+  const cell = (v: unknown) => {
+    const s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+    return `"${safe.replaceAll('"', '""')}"`;
+  };
+  const csv = [columns.map(cell).join(","), ...rows.map((r) => r.map(cell).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "sql-result.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 const example =
   "CREATE TABLE products (\n  name TEXT NOT NULL,\n  price DECIMAL NOT NULL,\n  active BOOLEAN,\n  attributes JSON\n);";
@@ -30,7 +87,7 @@ const labels = {
     saved: "تم حفظ الصفحة.",
     permission: "يتطلب تنفيذ SQL على PostgreSQL صلاحيات تنفيذ SQL وإدارة المخطط والكتابة والحذف.",
     nativeHelp:
-      "نفّذ الاستعلامات والتعديلات على مخطط PostgreSQL المستقل لهذا المشروع. يُنفّذ كل تشغيل كوحدة واحدة، والحد المعروض 100 صف لكل نتيجة، وما يصل إلى 20 أمرًا في التشغيل الواحد.",
+      "نفّذ الاستعلامات والتعديلات على مخطط PostgreSQL المستقل لهذا المشروع. يُنفّذ كل تشغيل كوحدة واحدة، والحد المعروض 100 صف لكل نتيجة، وما يصل إلى 15 أمرًا في التشغيل الواحد.",
     changed: "الصفوف المتأثرة",
     executed: "تم التنفيذ",
     tablesTitle: "جداول PostgreSQL الحالية",
@@ -70,7 +127,7 @@ const labels = {
     saved: "Page saved.",
     permission: "PostgreSQL execution requires SQL, schema, write and delete permissions.",
     nativeHelp:
-      "Run queries and mutations against this project's independent PostgreSQL schema. Each run is committed atomically. Displays up to 100 rows per result and accepts up to 20 statements per run.",
+      "Run queries and mutations against this project's independent PostgreSQL schema. Each run is committed atomically. Displays up to 100 rows per result and accepts up to 15 statements per run.",
     changed: "Affected rows",
     executed: "Executed",
     tablesTitle: "Current PostgreSQL tables",
@@ -117,6 +174,10 @@ export function ProjectSqlEditor({
   canRunNative: boolean;
 }) {
   const copy = labels[lang];
+  const ar = lang === "ar";
+  const { notify } = useToast();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const highlightRef = useRef<HTMLPreElement>(null);
   const [pages, setPages] = useState<{ slot: number; query: string }[]>([]);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [slot, setSlot] = useState(1);
@@ -126,6 +187,10 @@ export function ProjectSqlEditor({
   const [reload, setReload] = useState(0);
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
+  const [lastDurationMs, setLastDurationMs] = useState<number | null>(null);
+  const [showWidgetModal, setShowWidgetModal] = useState(false);
+  const [savingWidget, setSavingWidget] = useState(false);
+  const [widgetChartType, setWidgetChartType] = useState<WidgetChartType>("bar");
   const [error, setError] = useState<keyof typeof copy.errors | null>(null);
   const [statements, setStatements] = useState<StatementResult[] | null>(null);
   const [nativeError, setNativeError] = useState<string | null>(null);
@@ -136,6 +201,24 @@ export function ProjectSqlEditor({
   const page = pages.find((item) => item.slot === slot);
   const query = drafts[slot] ?? page?.query ?? example;
   const pageBusy = loadingPages || changingPage || pending;
+  const highlighted = useMemo(() => highlightSqlTokens(query), [query]);
+
+  const insertTokenAtCursor = (token: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setDrafts((prev) => ({ ...prev, [slot]: query + " " + token }));
+      return;
+    }
+    const start = el.selectionStart ?? query.length;
+    const end = el.selectionEnd ?? query.length;
+    const next = query.slice(0, start) + token + query.slice(end);
+    setDrafts((prev) => ({ ...prev, [slot]: next }));
+    setSaved(false);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
 
   const loadNativeTables = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -229,6 +312,7 @@ export function ProjectSqlEditor({
     setError(null);
     setStatements(null);
     setNativeError(null);
+    const started = performance.now();
     try {
       const response = await fetch(
         `/api/v1/projects/${encodeURIComponent(project.id)}/native-sql`,
@@ -242,6 +326,7 @@ export function ProjectSqlEditor({
         error?: unknown;
         results?: unknown;
       } | null;
+      setLastDurationMs(Math.round(performance.now() - started));
       if (!response.ok) {
         if (result && typeof result.error === "string") {
           setNativeError(result.error);
@@ -270,6 +355,13 @@ export function ProjectSqlEditor({
     }
   }
 
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      void runSqlText(query);
+    }
+  }
+
   function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runSqlText(query);
@@ -294,8 +386,11 @@ export function ProjectSqlEditor({
       )}
       <div className="space-y-3 rounded-xl border border-cyber-border bg-cyber-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold text-white">
-            {copy.pages} <span className="ms-1 text-sm font-normal text-slate-300">{pages.length} / 100</span>
+          <h2 className="flex items-center gap-2 font-semibold text-white">
+            <span>{copy.pages}</span>
+            <span dir="ltr" className="text-sm font-normal tabular-nums text-slate-400">
+              {pages.length} / 100
+            </span>
           </h2>
           <button
             type="button"
@@ -355,25 +450,76 @@ export function ProjectSqlEditor({
         aria-busy={pending}
         className="space-y-4 rounded-xl border border-cyber-border bg-cyber-card p-4 sm:p-6"
       >
-        <label htmlFor="project-sql-command" className="block text-sm font-medium">
-          {copy.query}
-        </label>
-        <textarea
-          id="project-sql-command"
-          dir="ltr"
-          spellCheck={false}
-          rows={12}
-          required
-          maxLength={12_000}
-          aria-describedby="project-sql-help"
-          value={query}
-          readOnly={pageBusy}
-          onChange={(event) => {
-            setDrafts({ ...drafts, [slot]: event.target.value });
-            setSaved(false);
-          }}
-          className="block w-full resize-y rounded-lg border border-cyber-border bg-cyber-darker p-4 text-left font-mono text-sm leading-6 text-sky-100"
-        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="project-sql-command" className="block text-sm font-medium">
+            {copy.query}
+          </label>
+          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+            <kbd className="rounded border border-cyber-border bg-cyber-darker px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+              Ctrl+Enter
+            </kbd>
+            {ar ? "للتنفيذ الفوري" : "to run"}
+          </span>
+        </div>
+
+        {/* Schema autocomplete chips */}
+        {nativeTables.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]" dir="ltr">
+            <span className="inline-flex items-center gap-1 text-slate-400">
+              <Sparkles className="size-3 text-emerald-400" aria-hidden="true" />
+              {ar ? "إدراج سريع:" : "Insert:"}
+            </span>
+            {nativeTables.slice(0, 8).map((tbl) => (
+              <button
+                key={tbl.name}
+                type="button"
+                onClick={() => insertTokenAtCursor(`"${tbl.name}"`)}
+                className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-emerald-300 hover:bg-emerald-500/20"
+              >
+                {tbl.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Syntax-highlighted SQL editor */}
+        <div className="relative overflow-hidden rounded-lg border border-cyber-border bg-cyber-darker font-mono text-sm leading-6 focus-within:border-emerald-500/60 focus-within:ring-2 focus-within:ring-emerald-400/25" dir="ltr">
+          <pre
+            ref={highlightRef}
+            aria-hidden="true"
+            className="pointer-events-none m-0 h-72 overflow-y-scroll whitespace-pre-wrap break-words p-4 text-left [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {highlighted.map((part, idx) => (
+              <span key={idx} className={part.cls}>
+                {part.text}
+              </span>
+            ))}
+            {"\n"}
+          </pre>
+          <textarea
+            ref={textareaRef}
+            id="project-sql-command"
+            dir="ltr"
+            spellCheck={false}
+            required
+            maxLength={12_000}
+            aria-describedby="project-sql-help"
+            value={query}
+            readOnly={pageBusy}
+            onKeyDown={handleKeyDown}
+            onScroll={(e) => {
+              if (highlightRef.current) {
+                highlightRef.current.scrollTop = e.currentTarget.scrollTop;
+                highlightRef.current.scrollLeft = e.currentTarget.scrollLeft;
+              }
+            }}
+            onChange={(event) => {
+              setDrafts({ ...drafts, [slot]: event.target.value });
+              setSaved(false);
+            }}
+            className="absolute inset-0 h-72 w-full resize-none overflow-y-scroll bg-transparent p-4 text-left text-transparent caret-emerald-400 outline-none selection:bg-sky-500/30"
+          />
+        </div>
         <p id="project-sql-help" className="text-sm text-slate-300">
           {copy.nativeHelp}
         </p>
@@ -391,7 +537,7 @@ export function ProjectSqlEditor({
           <button
             type="submit"
             disabled={pageBusy || !canRunNative || !query.trim()}
-            className="min-h-11 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
+            className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
           >
             {pending ? copy.running : copy.run}
           </button>
@@ -437,7 +583,27 @@ export function ProjectSqlEditor({
           className="min-w-0 space-y-4 rounded-xl border border-cyber-border bg-cyber-card p-4"
           aria-live="polite"
         >
-          <h2 className="font-semibold text-white">{copy.results}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <h2 className="font-semibold text-white">{copy.results}</h2>
+              {lastDurationMs !== null && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-cyber-dark px-2.5 py-0.5 font-mono text-[11px] text-emerald-300" dir="ltr">
+                  <Clock className="size-3" aria-hidden="true" />
+                  {lastDurationMs} ms
+                </span>
+              )}
+            </div>
+            {/^\s*(?:--[^\n]*\n|\s)*(?:SELECT|WITH)\b/i.test(query) && (
+              <button
+                type="button"
+                onClick={() => setShowWidgetModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+              >
+                <BarChart3 className="size-3.5" aria-hidden="true" />
+                {ar ? "حفظ كـ Widget في اللوحة" : "Save as Dashboard Widget"}
+              </button>
+            )}
+          </div>
           {statements.map((item, index) => (
             <div key={index} className="min-w-0 space-y-2">
               {"changes" in item ? (
@@ -457,6 +623,21 @@ export function ProjectSqlEditor({
                 </p>
               ) : (
                 <>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                    <span>
+                      {item.rows.length} {copy.rowsLabel}
+                    </span>
+                    {item.rows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => downloadResultCsv(item.columns, item.rows)}
+                        className="inline-flex items-center gap-1 rounded border border-cyber-border bg-cyber-dark px-2 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+                      >
+                        <Download className="size-3 text-emerald-400" aria-hidden="true" />
+                        CSV
+                      </button>
+                    )}
+                  </div>
                   <div
                     dir="ltr"
                     role="region"
@@ -559,6 +740,75 @@ export function ProjectSqlEditor({
           </div>
         )}
       </section>
+      {showWidgetModal && (
+        <Modal
+          title={ar ? "حفظ الاستعلام كـ Widget في لوحة البيانات" : "Save SQL as Dashboard Widget"}
+          closeLabel={ar ? "إغلاق" : "Close"}
+          onClose={() => !savingWidget && setShowWidgetModal(false)}
+          className="max-w-md"
+        >
+          <form
+            className="space-y-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingWidget(true);
+              const fd = new FormData(e.currentTarget);
+              try {
+                const res = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/analytics`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "save-widget",
+                    title: String(fd.get("title") ?? "").trim(),
+                    chartType: widgetChartType,
+                    source: "postgresql",
+                    sql: query.trim().replace(/;+\s*$/, ""),
+                  }),
+                });
+                const out = (await res.json().catch(() => null)) as { error?: string } | null;
+                if (!res.ok) throw new Error(out?.error ?? "Failed");
+                setShowWidgetModal(false);
+                notify(ar ? "تم حفظ الـ Widget! افتح تبويب «لوحة البيانات → لوحتي المخصّصة»." : "Saved! Open Dashboards → Custom Widgets.");
+              } catch (err) {
+                notify(err instanceof Error ? err.message : "Failed", "error");
+              } finally {
+                setSavingWidget(false);
+              }
+            }}
+          >
+            <label className="block text-xs text-slate-300">
+              {ar ? "عنوان الـ Widget" : "Widget Title"}
+              <input name="title" required maxLength={120} className="studio-input mt-1 w-full" />
+            </label>
+            <label className="block text-xs text-slate-300">
+              {ar ? "نوع الرسم" : "Chart Type"}
+              <select
+                value={widgetChartType}
+                onChange={(e) => setWidgetChartType(e.target.value as WidgetChartType)}
+                className="studio-input mt-1 w-full"
+              >
+                <option value="bar">Bar Chart</option>
+                <option value="kpi">KPI Card</option>
+                <option value="line">Line Sparkline</option>
+                <option value="donut">Donut Chart</option>
+                <option value="table">Compact Table</option>
+              </select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowWidgetModal(false)} className="studio-button">
+                {ar ? "إلغاء" : "Cancel"}
+              </button>
+              <button
+                type="submit"
+                disabled={savingWidget}
+                className="min-h-10 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+              >
+                {savingWidget ? (ar ? "جارٍ الحفظ…" : "Saving…") : ar ? "حفظ" : "Save"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </section>
   );
 }

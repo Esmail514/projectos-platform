@@ -13,11 +13,10 @@ export async function GET(req: NextRequest) {
     const auth = await requireUser(req);
     if (auth.error) return auth.error;
     const selected = req.nextUrl.searchParams.get("details");
-    const cacheDetails = selected && /^[a-zA-Z0-9-]{1,100}$/.test(selected) ? selected : "invalid";
     const version = await cacheVersion(userCacheVersion(auth.user.id));
     const projects = await cacheRemember(
-      cacheKey("projects", auth.user.id, version, cacheDetails),
-      10_000,
+      cacheKey("projects", auth.user.id, version),
+      15_000,
       () =>
         prisma.project.findMany({
           where: projectsFor(auth.user),
@@ -28,15 +27,35 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: "desc" },
         }),
     );
-    const selectedTables = selected && projects.some((p) => p.id === selected) ? await tablesForProject(selected) : [];
-    const tableLists = new Map<string, Awaited<ReturnType<typeof tablesForProject>>>(
-      await Promise.all(projects.map(async (project) => [project.id, await tablesForProject(project.id)] as const)),
-    );
+
+    const isSummaryOnly = selected === "summary";
+    const selectedProject =
+      selected && !isSummaryOnly ? projects.find((p) => p.id === selected && p.status === "active") : undefined;
+
+    let selectedTables: Awaited<ReturnType<typeof tablesForProject>> | undefined;
+    let tableLists: Map<string, Awaited<ReturnType<typeof tablesForProject>>> | undefined;
+
+    if (selectedProject) {
+      selectedTables = await tablesForProject(selectedProject.id);
+    } else if (!selected) {
+      tableLists = new Map(
+        await Promise.all(
+          projects
+            .filter((project) => project.status === "active")
+            .map(async (project) => [project.id, await tablesForProject(project.id)] as const),
+        ),
+      );
+    }
+
     return NextResponse.json({
       success: true,
       projects: projects.map(({ memberships, ...project }) => {
         const scoped = scopeUser(auth.user, memberships[0]?.role ?? "VIEWER", memberships[0]?.allowedTables);
-        const list = selected ? (project.id === selected ? selectedTables : undefined) : tableLists.get(project.id);
+        const list = selected
+          ? project.id === selectedProject?.id
+            ? selectedTables
+            : undefined
+          : tableLists?.get(project.id);
         const visible =
           project.status !== "active"
             ? []
