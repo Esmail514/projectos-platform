@@ -42,6 +42,7 @@ async function run() {
   assert.equal(anonymous.registrationEnabled, false, "Run the suite with self-signup disabled");
   await request("Guest denied API docs", "/docs", 401);
   await request("Guest denied monitoring", "/monitoring/vitals", 401);
+  await request("Guest denied system monitor", "/monitoring/system", 401);
   await request("Guest denied audit logs", "/monitoring/logs", 401);
   const login = await request("Administrator can log in", "/auth/login", 200, { body: { email, password } });
   assert.equal(login.user.role, "SUPER_ADMIN");
@@ -99,7 +100,15 @@ async function run() {
     });
     await request("Viewer cannot manage users", "/users", 403, access);
     await request("Viewer can see project monitoring", "/monitoring/vitals?projectId=" + fixture.id, 200, access);
+    await request("Viewer cannot see full system monitor", "/monitoring/system", 403, access);
     await request("Viewer cannot see alert settings", "/monitoring/alerts", 403, access);
+    const sys = await request("Administrator can inspect full system monitor", "/monitoring/system?period=1h", 200, { token });
+    assert.equal(sys.success, true);
+    assert.ok(sys.snapshot.host.hostname && sys.snapshot.cpu.cores >= 1);
+    assert.equal(sys.snapshot.engines.postgres.connected, true);
+    for (const secretField of ["telegramBotToken", "discordWebhook"]) {
+      assert.ok(!Object.hasOwn(sys.snapshot.operations.alerts, secretField));
+    }
     const alerts = await request("Administrator can see alert settings", "/monitoring/alerts", 200, { token });
     for (const field of ["telegramBotToken", "discordWebhook"]) {
       assert.ok(!Object.hasOwn(alerts.config, field));

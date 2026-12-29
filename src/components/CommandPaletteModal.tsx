@@ -1,14 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BarChart3, FolderGit2, Link2, Search, SquareTerminal, Table2 } from "lucide-react";
+import { Activity, BarChart3, FolderGit2, Link2, Search, Shield, SquareTerminal, Table2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { type WorkspaceTab } from "@/components/Sidebar";
 import { type Language } from "@/lib/i18n";
-import type { Project } from "@/types";
+import type { Project, User } from "@/types";
 
 interface Props {
   lang: Language;
+  currentUser?: User | null;
   projects: Project[];
   selectedProject?: Project;
   onSelectProject: (project: Project) => void;
@@ -16,10 +17,33 @@ interface Props {
   onClose: () => void;
 }
 
-export function CommandPaletteModal({ lang, projects, selectedProject, onSelectProject, onSelectTab, onClose }: Props) {
+export function CommandPaletteModal({
+  lang,
+  currentUser,
+  projects,
+  selectedProject,
+  onSelectProject,
+  onSelectTab,
+  onClose,
+}: Props) {
   const ar = lang === "ar";
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+
+  const platformTabs: { id: WorkspaceTab; label: string }[] = useMemo(() => {
+    const list: { id: WorkspaceTab; label: string }[] = [];
+    if (currentUser?.role === "SUPER_ADMIN") {
+      list.push({ id: "system", label: ar ? "مراقبة النظام والسيرفر بالكامل" : "Full System & Server Monitor" });
+    }
+    if (currentUser?.permissions?.manage_users) {
+      list.push({ id: "usersControl", label: ar ? "المستخدمون والصلاحيات" : "Users & Permissions" });
+    }
+    return list;
+  }, [ar, currentUser]);
+
+  const matchedPlatform = platformTabs.filter(
+    (item) => !needle || item.label.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle),
+  );
 
   const tabs: { id: WorkspaceTab; label: string }[] = useMemo(
     () => [
@@ -60,6 +84,32 @@ export function CommandPaletteModal({ lang, projects, selectedProject, onSelectP
         </label>
 
         <div className="max-h-72 space-y-4 overflow-y-auto">
+          {matchedPlatform.length > 0 && (
+            <div className="space-y-1">
+              <p className="px-2 text-[11px] font-semibold uppercase text-slate-400">
+                {ar ? "إدارة المنصة والسيرفر" : "Platform & Server"}
+              </p>
+              {matchedPlatform.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectTab(tab.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-slate-200 hover:bg-cyber-card hover:text-white"
+                >
+                  {tab.id === "system" ? (
+                    <Activity className="size-4 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Shield className="size-4 text-amber-400" aria-hidden="true" />
+                  )}
+                  <span>{tab.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {matchedTabs.length > 0 && (
             <div className="space-y-1">
               <p className="px-2 text-[11px] font-semibold uppercase text-slate-400">

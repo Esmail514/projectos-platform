@@ -138,6 +138,26 @@ export interface ClickHouseStatus {
   version?: string;
 }
 
+export interface ClickHouseTableStat {
+  table: string;
+  rows: number;
+  bytesOnDisk: number;
+  parts: number;
+}
+
+export interface ClickHouseDiagnostics extends ClickHouseStatus {
+  uptimeSeconds?: number;
+  activeQueries?: number;
+  httpConnections?: number;
+  memoryTrackingBytes?: number;
+  totalRows?: number;
+  bytesOnDisk?: number;
+  uncompressedBytes?: number;
+  activeParts?: number;
+  tableCount?: number;
+  tables?: ClickHouseTableStat[];
+}
+
 export async function clickhouseStatus(): Promise<ClickHouseStatus> {
   const config = getClickHouseConfig();
   if (!config) return { enabled: false, connected: false };
@@ -161,6 +181,61 @@ export async function clickhouseStatus(): Promise<ClickHouseStatus> {
     };
   } catch {
     return { enabled: true, connected: false, database: config.database };
+  }
+}
+
+export async function clickhouseDiagnostics(): Promise<ClickHouseDiagnostics> {
+  const status = await clickhouseStatus();
+  if (!status.enabled || !status.connected || !status.database) return status;
+  try {
+    const [uptimeRows, metricRows, summaryRows, tableRows] = await Promise.all([
+      clickhouseQuery<{ uptime_seconds: number }>("SELECT uptime() AS uptime_seconds", undefined, {
+        timeoutMs: 3_000,
+      }),
+      clickhouseQuery<{ metric: string; value: number }>(
+        "SELECT metric, value FROM system.metrics WHERE metric IN ('Query', 'HTTPConnection', 'MemoryTracking')",
+        undefined,
+        { timeoutMs: 3_000 },
+      ),
+      clickhouseQuery<{
+        active_parts: number;
+        total_rows: number;
+        bytes_on_disk: number;
+        uncompressed_bytes: number;
+        table_count: number;
+      }>(
+        "SELECT count() AS active_parts, sum(rows) AS total_rows, sum(bytes_on_disk) AS bytes_on_disk, sum(data_uncompressed_bytes) AS uncompressed_bytes, uniqExact(table) AS table_count FROM system.parts WHERE database = {db:String} AND active = 1",
+        { db: status.database },
+        { timeoutMs: 3_000 },
+      ),
+      clickhouseQuery<{ table: string; rows: number; bytes_on_disk: number; parts: number }>(
+        "SELECT table, sum(rows) AS rows, sum(bytes_on_disk) AS bytes_on_disk, count() AS parts FROM system.parts WHERE database = {db:String} AND active = 1 GROUP BY table ORDER BY bytes_on_disk DESC LIMIT 12",
+        { db: status.database },
+        { timeoutMs: 3_000 },
+      ),
+    ]);
+    const metrics = new Map(metricRows.map((row) => [row.metric, Number(row.value) || 0]));
+    const summary = summaryRows[0];
+    return {
+      ...status,
+      uptimeSeconds: Number(uptimeRows[0]?.uptime_seconds ?? 0),
+      activeQueries: metrics.get("Query") ?? 0,
+      httpConnections: metrics.get("HTTPConnection") ?? 0,
+      memoryTrackingBytes: metrics.get("MemoryTracking") ?? 0,
+      totalRows: Number(summary?.total_rows ?? 0),
+      bytesOnDisk: Number(summary?.bytes_on_disk ?? 0),
+      uncompressedBytes: Number(summary?.uncompressed_bytes ?? 0),
+      activeParts: Number(summary?.active_parts ?? 0),
+      tableCount: Number(summary?.table_count ?? 0),
+      tables: tableRows.map((row) => ({
+        table: row.table,
+        rows: Number(row.rows ?? 0),
+        bytesOnDisk: Number(row.bytes_on_disk ?? 0),
+        parts: Number(row.parts ?? 0),
+      })),
+    };
+  } catch {
+    return status;
   }
 }
 

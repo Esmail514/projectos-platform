@@ -331,6 +331,18 @@ async function test() {
   const stats = await call("/monitoring/vitals?period=24h&projectId=" + id);
   assert.equal(stats.points.length, 20);
   assert.ok(stats.points.some((p) => p.requests > 0));
+  await call("/monitoring/system", undefined, 401, pub);
+  await call("/monitoring/system", undefined, 401, priv);
+  const sysMonitor = await call("/monitoring/system?period=1h");
+  assert.equal(sysMonitor.success, true);
+  assert.ok(sysMonitor.snapshot.host.hostname);
+  assert.ok(sysMonitor.snapshot.cpu.cores >= 1);
+  assert.ok(sysMonitor.snapshot.memory.totalBytes > 0);
+  assert.ok(sysMonitor.snapshot.storage.filesystems.length >= 1);
+  assert.equal(sysMonitor.snapshot.engines.postgres.connected, true);
+  assert.ok(sysMonitor.snapshot.engines.postgres.catalog.projectsTotal >= 1);
+  assert.equal(sysMonitor.telemetry.points.length, 24);
+  assert.ok(sysMonitor.telemetry.stats.totalRequests >= 1);
   const demo = await call("/projects", { name: "Demo", slug: "demo-optional", template: "store", samples: true }, 201);
   projectIds.push(demo.project.id);
   const demoPath = "/projects/" + demo.project.id;

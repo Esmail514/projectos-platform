@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  Activity,
   BookOpen,
   Box,
   Check,
@@ -15,11 +16,13 @@ import {
   SquareTerminal,
   Zap,
 } from "lucide-react";
+import type { WorkspaceTab } from "@/components/Sidebar";
 import { translations, type Language } from "@/lib/i18n";
 import type { Project, User } from "@/types";
 
 interface NavbarProps {
   lang: Language;
+  activeTab?: WorkspaceTab;
   onLanguageChange: (lang: Language) => void;
   onOpenDocs?: () => void;
   onOpenConnect?: () => void;
@@ -38,6 +41,7 @@ const iconButtonClass =
 
 export function Navbar({
   lang,
+  activeTab,
   onLanguageChange,
   onOpenDocs,
   onOpenConnect,
@@ -180,6 +184,17 @@ export function Navbar({
 
         {/* Right: Quick Search, Utilities, Language, User */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {currentUser?.role === "SUPER_ADMIN" && (
+            <a
+              href="#system"
+              className={`studio-button ${
+                activeTab === "system" ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300" : ""
+              }`}
+            >
+              <Activity className="size-3.5 text-emerald-400" aria-hidden="true" />
+              <span>{ar ? "مراقبة السيرفر" : "Server Monitor"}</span>
+            </a>
+          )}
           {currentUser && (
             <a href="#account" className="studio-button">
               {ar ? "حسابي" : "Account"}

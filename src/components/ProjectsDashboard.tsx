@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { ChevronLeft, ChevronRight, Compass, Flame, FolderGit2, Search, Shield, Star } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, Compass, Flame, FolderGit2, Search, Shield, Star } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { ShimmerProjectRows } from "@/components/Shimmer";
 import { type Language, translations } from "@/lib/i18n";
@@ -16,7 +16,7 @@ interface Props {
   projectsLoading: boolean;
   projectsError?: string | null;
   canCreateProject: boolean;
-  onOpenPlatformTab?: (tab: "usersControl" | "logs" | "settings") => void;
+  onOpenPlatformTab?: (tab: "usersControl" | "system" | "logs" | "settings") => void;
 }
 
 const copy = {
@@ -32,6 +32,8 @@ const copy = {
     templateEcommerceDesc: "ابدأ بقاعدة PostgreSQL ومفاتيح API وربط ClickHouse فوراً.",
     platformAdminTitle: "إدارة المستخدمين والصلاحيات",
     platformAdminDesc: "تحكم في الحسابات والأدوار ومفاتيح الوصول.",
+    systemMonitorTitle: "مراقبة النظام والسيرفر بالكامل",
+    systemMonitorDesc: "المعالج، الذاكرة، الأقراص، الشبكة، العمليات، الخدمات، PostgreSQL وRedis وClickHouse والسجلات الحية.",
     search: "البحث في جميع المشاريع…",
     filterAll: "المشاريع",
     filterActive: "النشطة",
@@ -65,6 +67,8 @@ const copy = {
     templateEcommerceDesc: "Start with PostgreSQL, API keys, and ClickHouse dashboards ready immediately.",
     platformAdminTitle: "Manage users & permissions",
     platformAdminDesc: "Control accounts, roles, and access permissions.",
+    systemMonitorTitle: "Full System & Server Monitor",
+    systemMonitorDesc: "Live CPU, memory, disks, network, processes, services, PostgreSQL, Redis, ClickHouse & logs.",
     search: "Search all projects…",
     filterAll: "Projects",
     filterActive: "Active",
@@ -327,6 +331,22 @@ export function ProjectsDashboard({
                     <span className="mt-1 block text-xs leading-relaxed text-zinc-400">
                       {labels.templateEcommerceDesc}
                     </span>
+                  </span>
+                </button>
+              )}
+
+              {currentUser?.role === "SUPER_ADMIN" && onOpenPlatformTab && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlatformTab("system")}
+                  className="flex w-full items-center gap-4 rounded-xl border border-emerald-500/25 bg-[#151515] px-5 py-4 text-start transition-colors duration-150 hover:border-emerald-400/50 hover:bg-[#1D1D1D]"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+                    <Activity className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-white">{labels.systemMonitorTitle}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-zinc-400">{labels.systemMonitorDesc}</span>
                   </span>
                 </button>
               )}

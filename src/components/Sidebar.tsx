@@ -7,6 +7,7 @@ import type { User } from "@/types";
 export type WorkspaceTab =
   | "account"
   | "projects"
+  | "system"
   | "dashboards"
   | "tables"
   | "sql"

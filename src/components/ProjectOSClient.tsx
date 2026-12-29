@@ -34,6 +34,10 @@ const UserManagementView = dynamic(
   () => import("@/components/UserManagementView").then((m) => m.UserManagementView),
   { loading: tabFallback },
 );
+const SystemMonitorView = dynamic(
+  () => import("@/components/SystemMonitorView").then((m) => m.SystemMonitorView),
+  { loading: tabFallback },
+);
 const APIDocumentationModal = dynamic(() =>
   import("@/components/APIDocumentationModal").then((m) => m.APIDocumentationModal),
 );
@@ -45,6 +49,7 @@ const CommandPaletteModal = dynamic(() =>
 const workspaceTabs: WorkspaceTab[] = [
   "account",
   "projects",
+  "system",
   "dashboards",
   "tables",
   "sql",
@@ -55,6 +60,7 @@ const workspaceTabs: WorkspaceTab[] = [
 // Map legacy hash routes seamlessly into the 4 streamlined tabs
 function resolveHashTab(raw: string): WorkspaceTab {
   if (workspaceTabs.includes(raw as WorkspaceTab)) return raw as WorkspaceTab;
+  if (raw === "monitor" || raw === "server") return "system";
   if (raw === "overview" || raw === "observability" || raw === "advisors" || raw === "compute" || raw === "realtime") {
     return "dashboards";
   }
@@ -132,7 +138,13 @@ export default function ProjectOSClient() {
   const canRunNative = canUseSql && permissions?.write_records === true && permissions?.delete_records === true;
 
   const canOpenTab =
-    activeTab === "usersControl" ? permissions?.manage_users : activeTab === "sql" ? canUseSql : true;
+    activeTab === "usersControl"
+      ? permissions?.manage_users
+      : activeTab === "system"
+        ? currentUser?.role === "SUPER_ADMIN" && permissions?.view_monitoring !== false
+        : activeTab === "sql"
+          ? canUseSql
+          : true;
 
   const checkSession = useCallback(async (signal?: AbortSignal) => {
     setSessionLoading(true);
@@ -211,7 +223,8 @@ export default function ProjectOSClient() {
     function updateTab() {
       const url = new URL(window.location.href);
       const tab = resolveHashTab(url.hash.slice(1));
-      const clearProject = tab === "projects" || tab === "account" || tab === "usersControl";
+      const clearProject =
+        tab === "projects" || tab === "account" || tab === "usersControl" || tab === "system";
       setIssued(undefined);
       if (clearProject && url.searchParams.has("project")) {
         url.searchParams.delete("project");
@@ -307,8 +320,8 @@ export default function ProjectOSClient() {
     window.location.hash = tab;
   }
 
-  function openPlatformTab(tab: "usersControl" | "logs" | "settings") {
-    if (tab !== "usersControl") return;
+  function openPlatformTab(tab: "usersControl" | "system" | "logs" | "settings") {
+    if (tab !== "usersControl" && tab !== "system") return;
     const url = new URL(window.location.href);
     url.searchParams.delete("project");
     url.hash = tab;
@@ -376,6 +389,7 @@ export default function ProjectOSClient() {
 
       <Navbar
         lang={lang}
+        activeTab={activeTab}
         onLanguageChange={changeLanguage}
         onOpenDocs={selectedProject ? () => setModal("docs") : undefined}
         onOpenConnect={selectedProject ? () => navigateTab("connect") : undefined}
@@ -460,6 +474,8 @@ export default function ProjectOSClient() {
               canCreateProject={permissions?.create_project === true}
               onOpenPlatformTab={openPlatformTab}
             />
+          ) : activeTab === "system" ? (
+            <SystemMonitorView lang={lang} currentUser={currentUser} />
           ) : activeTab === "usersControl" ? (
             <section className="mx-auto max-w-6xl space-y-6">
               <a
@@ -586,6 +602,7 @@ export default function ProjectOSClient() {
       {modal === "command" && currentUser && (
         <CommandPaletteModal
           lang={lang}
+          currentUser={currentUser}
           projects={projects}
           selectedProject={selectedProject}
           onSelectProject={(project) => selectProject(project)}

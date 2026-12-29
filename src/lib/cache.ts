@@ -365,6 +365,88 @@ export async function cacheStatus(): Promise<CacheStatus> {
   return { ...base, driver: "redis", connected: result.ok && result.value === "PONG" };
 }
 
+export type CacheDiagnostics = CacheStatus & {
+  version?: string;
+  uptimeSeconds?: number;
+  connectedClients?: number;
+  blockedClients?: number;
+  usedMemoryBytes?: number;
+  usedMemoryPeakBytes?: number;
+  maxMemoryBytes?: number;
+  totalCommandsProcessed?: number;
+  instantaneousOpsPerSec?: number;
+  keyspaceHits?: number;
+  keyspaceMisses?: number;
+  hitRatePct?: number | null;
+  evictedKeys?: number;
+  keysCount?: number;
+};
+
+function parseRedisInfo(sections: string[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const section of sections) {
+    for (const line of section.split(/\r?\n/)) {
+      if (!line || line.startsWith("#")) continue;
+      const idx = line.indexOf(":");
+      if (idx > 0) map[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+    }
+  }
+  return map;
+}
+
+export async function cacheDiagnostics(): Promise<CacheDiagnostics> {
+  const base = { memoryEntries: runtime.memory.size };
+  if (!redisUrl()) {
+    return {
+      ...base,
+      driver: "memory",
+      connected: true,
+      uptimeSeconds: Math.round(process.uptime()),
+      keysCount: runtime.memory.size,
+    };
+  }
+  const result = await redisOp(async (client) => {
+    const [server, memory, stats, clients, dbsize] = await Promise.all([
+      client.info("server"),
+      client.info("memory"),
+      client.info("stats"),
+      client.info("clients"),
+      client.dbsize(),
+    ]);
+    return { info: parseRedisInfo([server, memory, stats, clients]), dbsize };
+  });
+  if (!result.ok) {
+    return { ...base, driver: "redis", connected: false };
+  }
+  const { info, dbsize } = result.value;
+  const num = (key: string) => {
+    const val = Number(info[key]);
+    return Number.isFinite(val) ? val : undefined;
+  };
+  const hits = num("keyspace_hits") ?? 0;
+  const misses = num("keyspace_misses") ?? 0;
+  const hitRatePct = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 1000) / 10 : null;
+  return {
+    ...base,
+    driver: "redis",
+    connected: true,
+    version: info.redis_version,
+    uptimeSeconds: num("uptime_in_seconds"),
+    connectedClients: num("connected_clients"),
+    blockedClients: num("blocked_clients"),
+    usedMemoryBytes: num("used_memory"),
+    usedMemoryPeakBytes: num("used_memory_peak"),
+    maxMemoryBytes: num("maxmemory"),
+    totalCommandsProcessed: num("total_commands_processed"),
+    instantaneousOpsPerSec: num("instantaneous_ops_per_sec"),
+    keyspaceHits: hits,
+    keyspaceMisses: misses,
+    hitRatePct,
+    evictedKeys: num("evicted_keys"),
+    keysCount: dbsize,
+  };
+}
+
 /** Disconnects the Redis client. Used by tests and graceful shutdown. */
 export async function closeCache(): Promise<void> {
   const client = runtime.redis;
